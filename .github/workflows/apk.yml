@@ -35,7 +35,7 @@ jobs:
         shell: bash
         run: |
           rustup target add aarch64-linux-android
-          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang"
           export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
           cd rust/core
           cargo build --release --target aarch64-linux-android 2>&1 | tee /tmp/log || { grep -E "^error|-->" /tmp/log | head -40 | sed 's/^/::error::/'; exit 1; }
