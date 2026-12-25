@@ -1,0 +1,24 @@
+{
+  "name": "cameraia-pc",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Servidor local, panel y análisis de cameraIA",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server/index.js",
+    "prepare-capture": "node analysis/cli.js prepare",
+    "frames": "node analysis/cli.js frames",
+    "verify": "node analysis/cli.js verify",
+    "transcribe": "node analysis/cli.js transcribe",
+    "test": "node --test \"server/test/*.test.js\" \"analysis/test/*.test.js\"",
+    "test:server": "node --test \"server/test/*.test.js\"",
+    "test:analysis": "node --test \"analysis/test/*.test.js\""
+  },
+  "dependencies": {
+    "qrcode": "1.5.4",
+    "selfsigned": "5.5.0",
+    "three": "0.188.0",
+    "ws": "8.23.4"
+  }
+}
