@@ -9,6 +9,8 @@ import { isId, isPackageFile, isPhoneFile } from './contract.js';
 import { HttpError } from './http-util.js';
 
 const COMPLETE = '.complete';
+/** Una hora larga de esqueleto con manos y cuerpo; con el rostro, unos veinte minutos. */
+const MAX_TRACK = 512 * 1024 * 1024;
 const mb = (bytes) => `${Math.round(bytes / 1048576)} MB`;
 
 async function exists(file) {
@@ -106,12 +108,37 @@ export class Captures {
   async upload(id, name, req, proceed) {
     const folder = this.#folder(id);
     if (!isPhoneFile(name)) throw new HttpError(400, 'Archivo no permitido');
+    return this.#receive(id, name, req, {
+      limit: this.maxFileBytes,
+      proceed,
+      ready: async () => {
+        if (await exists(path.join(folder, COMPLETE))) {
+          throw new HttpError(409, 'La captura ya está completa', 'already_complete');
+        }
+      },
+    });
+  }
+
+  /** Esqueleto que detectó la PC durante la grabación. Nunca reemplaza al que ya tenga la captura. */
+  async saveTrack(id, req) {
+    const folder = await this.#existing(id);
+    return this.#receive(id, 'track.jsonl', req, {
+      limit: Math.min(this.maxFileBytes, MAX_TRACK),
+      ready: async () => {
+        if (await exists(path.join(folder, 'track.jsonl'))) {
+          throw new HttpError(409, 'La captura ya tiene su esqueleto', 'already_exists');
+        }
+      },
+    });
+  }
+
+  /** Guarda el cuerpo en un archivo temporal y solo al final lo pone en su sitio. `ready` rechaza antes y después. */
+  async #receive(id, name, req, { limit, ready, proceed = () => {} }) {
+    const folder = this.#folder(id);
     const length = /^\d+$/.test(req.headers['content-length'] ?? '') ? Number(req.headers['content-length']) : null;
     if (length === null) throw new HttpError(411, 'Falta Content-Length');
-    if (length > this.maxFileBytes) throw new HttpError(413, `El archivo supera el límite de ${mb(this.maxFileBytes)}`);
-    if (await exists(path.join(folder, COMPLETE))) {
-      throw new HttpError(409, 'La captura ya está completa', 'already_complete');
-    }
+    if (length > limit) throw new HttpError(413, `El archivo supera el límite de ${mb(limit)}`);
+    await ready();
     const free = await this.freeBytes();
     if (free - length < this.reserveBytes) {
       throw new HttpError(507, `No hay espacio en la PC: quedan ${mb(free)}, el archivo ocupa ${mb(length)} y se reservan ${mb(this.reserveBytes)}`);
@@ -139,6 +166,7 @@ export class Captures {
         throw e;
       }
       if (received !== length) throw new HttpError(400, 'La subida llegó incompleta', 'interrupted');
+      await ready();
       await replace(tmp, path.join(folder, name));
       return received;
     } catch (e) {

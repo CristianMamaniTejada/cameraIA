@@ -39,6 +39,7 @@ async function request(url, options) {
 
 export const getJson = async (url, signal) => (await request(url, { signal })).json();
 export const getText = async (url, signal) => (await request(url, { signal })).text();
+export const sendRaw = (method, url, type, body) => request(url, { method, headers: { 'Content-Type': type }, body });
 export const send = (method, url, body) => request(url, {
   method,
   headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },

@@ -22,6 +22,8 @@ export function loadConfig() {
     certsDir: path.join(pcDir, '.certs'),
     publicDir: path.join(pcDir, 'public'),
     threeDir: path.join(pcDir, 'node_modules', 'three', 'build'),
+    mediapipeDir: path.join(pcDir, 'node_modules', '@mediapipe', 'tasks-vision'),
+    modelsDir: path.join(pcDir, 'models'),
     maxFileBytes: number('CAMERAIA_MAX_FILE_MB', 4096) * 1024 * 1024,
     reserveBytes: number('CAMERAIA_RESERVE_MB', 1024) * 1024 * 1024,
   };

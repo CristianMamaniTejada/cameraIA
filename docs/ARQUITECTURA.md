@@ -66,7 +66,7 @@ El celular sube solo cada grabación al terminar si la PC está conectada, y con
 ## Módulo de visión de la PC (`pc/public/js/vision/index.js`)
 `live.js` recibe, decodifica y pinta el video; el módulo de visión detecta y dibuja encima.
 ```js
-const vision = createVision({ mount });   // mount: elemento vacío donde pone sus controles y lecturas
+const vision = createVision({ mount, snapshot });   // mount: elemento vacío para sus controles; snapshot(): promesa con el cuadro mostrado, entero y vertical, o null
 vision.wants(tNs)          // true si está libre y le sirve este cuadro
 vision.push(bitmap, tNs)   // ImageBitmap ya vertical y sin espejo; pasa a ser suyo y él lo cierra
 vision.draw(ctx, box, tNs) // dibuja sobre el cuadro tNs; box = {x,y,w,h} de la imagen en píxeles CSS

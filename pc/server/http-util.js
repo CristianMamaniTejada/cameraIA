@@ -32,9 +32,10 @@ export function sendError(req, res, error) {
   sendJson(res, status, { error: status === 500 ? 'Error interno del servidor' : error.message, code: error.code });
 }
 
-export async function readJson(req, limit = 64 * 1024) {
-  if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) {
-    throw new HttpError(415, 'Se esperaba application/json');
+/** Cuerpo entero en memoria, solo si es del tipo pedido y cabe en `limit`. */
+export async function readBody(req, type, limit) {
+  if ((req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase() !== type) {
+    throw new HttpError(415, `Se esperaba ${type}`);
   }
   const chunks = [];
   let size = 0;
@@ -43,8 +44,13 @@ export async function readJson(req, limit = 64 * 1024) {
     if (size > limit) throw new HttpError(413, 'Cuerpo demasiado grande');
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks);
+}
+
+export async function readJson(req, limit = 64 * 1024) {
+  const body = await readBody(req, 'application/json', limit);
   try {
-    const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const value = JSON.parse(body.toString('utf8'));
     if (value === null || typeof value !== 'object') throw new Error();
     return value;
   } catch {

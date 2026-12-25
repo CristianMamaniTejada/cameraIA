@@ -53,7 +53,7 @@ export function createLibrary() {
     $('lib-empty').hidden = captures.length > 0;
     $('lib-list').hidden = captures.length === 0;
     $('lib-empty-text').textContent = error
-      ?? 'Todavía no hay grabaciones. Graba con el celular y toca “Mandar a la IA”; la grabación aparecerá aquí.';
+      ?? 'Todavía no hay grabaciones. Pulsa Grabar en la vista En vivo: al terminar, el celular la manda sola y aparece aquí.';
     $('lib-list').replaceChildren(...captures.map((capture) => {
       const [key, label] = state(capture);
       const question = typeof capture.meta?.question === 'string' ? capture.meta.question.trim() : '';

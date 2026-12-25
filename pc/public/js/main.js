@@ -4,14 +4,18 @@ import { createLibrary } from './library.js';
 import { createLive } from './live.js';
 import { $, el, getJson, showClaude } from './util.js';
 
+let socket = null;
 const VIEWS = ['vivo', 'grabaciones', 'analisis', 'conexion'];
-const live = createLive();
+const live = createLive({
+  sendKeyframe: () => { if (socket?.readyState === WebSocket.OPEN) socket.send('{"type":"keyframe"}'); },
+});
 const library = createLibrary();
 const analysis = createAnalysis(library);
 let current = null;
-let socket = null;
 let retryMs = 500;
-let phone = { online: false, device: null };
+const OFFLINE = { online: false, device: null, app: null };
+const text = (v) => (typeof v === 'string' ? v.slice(0, 80) : null);
+let phone = OFFLINE;
 
 // ---------- Rutas ----------
 
@@ -62,9 +66,9 @@ function showLink() {
   const node = $('link');
   node.dataset.state = !online ? 'error' : live.recording ? 'rec' : phone.online ? 'on' : 'off';
   const name = phone.device ?? 'Celular';
-  const text = !online ? 'Sin conexión con el servidor' : !phone.online ? 'Celular sin conectar'
+  const label = !online ? 'Sin conexión con el servidor' : !phone.online ? 'Celular sin conectar'
     : live.recording ? `${name} grabando` : `${name} conectado`;
-  if ($('link-text').textContent !== text) $('link-text').textContent = text;
+  if ($('link-text').textContent !== label) $('link-text').textContent = label;
 }
 
 async function reopenWhenComplete() {
@@ -77,16 +81,17 @@ function onMessage(message) {
   switch (message.type) {
     case 'connection':
       if (message.connected === true && !phone.online && current === 'conexion') location.hash = '#/vivo';
-      phone = { online: message.connected === true, device: typeof message.device === 'string' ? message.device.slice(0, 80) : null };
-      live.setConnected(phone.online);
+      phone = { online: message.connected === true, device: text(message.device), app: text(message.app) };
+      live.onConnection(phone);
       break;
     case 'status':
       live.onStatus(message);
       break;
-    case 'track':
-      live.onTrack(message);
+    case 'clock':
+      live.onClock(message);
       return;
     case 'captures_changed':
+      live.onCaptures();
       if (current === 'grabaciones') library.refresh();
       if (current === 'analisis' && analysis.waiting) reopenWhenComplete();
       break;
@@ -120,8 +125,8 @@ function connect() {
     if (message && typeof message === 'object') onMessage(message);
   };
   socket.onclose = () => {
-    phone = { online: false, device: null };
-    live.setConnected(false);
+    phone = OFFLINE;
+    live.onConnection(phone);
     showLink();
     setTimeout(connect, retryMs);
     retryMs = Math.min(retryMs * 2, 8000);

@@ -7,6 +7,7 @@
   <title>cameraIA</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/vision.css">
   <script type="module" src="js/main.js"></script>
 </head>
 <body>
@@ -24,7 +25,8 @@
 
   <main id="main" tabindex="-1">
     <section id="view-vivo" class="live" hidden aria-label="En vivo">
-      <div class="stage" id="live-stage">
+      <p class="banner" id="old-app" role="status" hidden>La app del celular es de una versión anterior: verás la imagen con más retraso y varios controles no funcionarán. Instala en el celular el APK nuevo de cameraIA.</p>
+      <div class="stage" id="live-stage" data-shape="tall">
         <canvas id="live-canvas" role="img" aria-label="Vista en vivo del celular"></canvas>
         <div class="stage-empty" id="live-empty">
           <p>El celular no está conectado</p>
@@ -32,34 +34,56 @@
         </div>
       </div>
       <div class="live-side">
-        <div class="panel">
-          <h2 class="panel-head">Control <span class="mono" id="live-mode"></span></h2>
-          <div class="row">
+        <section class="panel live-camera" aria-labelledby="camera-title">
+          <h2 class="panel-head" id="camera-title">Cámara del celular <span class="note" id="live-mode"></span></h2>
+          <div class="controls">
             <button class="button record" id="cmd-record" type="button" disabled>Grabar</button>
             <button class="button" id="cmd-photo" type="button" disabled>Tomar foto</button>
-            <label class="check"><input type="checkbox" id="live-skeleton" checked> Esqueleto encima</label>
+            <button class="button" id="cmd-lens" type="button" disabled>Cambiar cámara</button>
+            <button class="button" id="cmd-torch" type="button" aria-pressed="false" disabled>Linterna</button>
+            <button class="button wide" id="cmd-scan" type="button" aria-pressed="false" disabled>Escanear en 3D</button>
           </div>
+          <div class="zoom">
+            <label for="cmd-zoom">Zoom</label>
+            <input type="range" id="cmd-zoom" min="1" max="10" step="0.05" value="1" disabled>
+            <output class="mono" id="zoom-value" for="cmd-zoom"></output>
+          </div>
+          <label class="check"><input type="checkbox" id="gestures" aria-describedby="gestures-note"> Controlar con gestos</label>
+          <p class="note hint" id="gestures-note">Mano abierta: foto. Puño durante 1 segundo: grabar o detener. Pellizco y subir o bajar la mano: zoom.</p>
+          <div class="scan" id="scan" hidden>
+            <dl class="metrics" id="scan-facts"></dl>
+            <p id="scan-message" role="status"></p>
+          </div>
+          <p class="problem" id="cmd-error" role="alert" hidden></p>
           <p class="note" id="cmd-note" role="status"></p>
-        </div>
-        <div class="panel">
-          <h2 class="panel-head">Luminancia media <span class="mono" id="m-luma">sin datos</span></h2>
-          <canvas class="chart" id="luma-chart" role="img" aria-label="Luminancia media de los últimos 15 segundos"></canvas>
-          <p class="note">Promedio de los píxeles de cada cuadro recibido, de 0 a 255. Últimos 15 segundos.</p>
-        </div>
-        <div class="panel">
-          <h2 class="panel-head">Transmisión <span class="tag" data-origin="medido">medido</span></h2>
-          <dl class="metrics">
-            <div><dt>Cuadros recibidos</dt><dd id="m-fps">sin datos</dd></div>
-            <div><dt>Tamaño</dt><dd id="m-size">sin datos</dd></div>
-            <div><dt>Red</dt><dd id="m-rate">sin datos</dd></div>
-            <div><dt>Retraso extra</dt><dd id="m-delay">sin datos</dd></div>
-          </dl>
-          <p class="note">Retraso extra: cuánto tarda cada cuadro de más frente al más rápido del último minuto. El retraso total no se puede medir, porque los relojes del celular y de la PC no están sincronizados.</p>
-        </div>
-        <div class="panel">
-          <h2 class="panel-head">Detección <span class="tag" data-origin="estimado">estimado</span></h2>
-          <dl class="metrics" id="live-track"></dl>
-          <p class="note" id="live-track-note"></p>
+        </section>
+        <div class="live-vision" id="vision"></div>
+        <div class="live-data">
+          <section class="panel" aria-labelledby="delay-title">
+            <h2 class="panel-head" id="delay-title">Retraso <span class="tag" data-origin="medido">medido</span></h2>
+            <p class="total"><span class="mono" id="m-total">sin datos</span> <span class="note mono" id="m-worst"></span></p>
+            <dl class="metrics">
+              <div><dt>Capturar y comprimir</dt><dd id="m-phone">sin datos</dd></div>
+              <div><dt>Red</dt><dd id="m-net">sin datos</dd></div>
+              <div><dt>Decodificar y pintar</dt><dd id="m-pc">sin datos</dd></div>
+              <div><dt>Error del reloj</dt><dd id="m-clock">sin datos</dd></div>
+            </dl>
+            <p class="note">Desde que el sensor del celular capta la imagen hasta que esta ventana la dibuja. Mediana de los últimos 5 segundos. No incluye lo que tarda el monitor.</p>
+          </section>
+          <section class="panel" aria-labelledby="stream-title">
+            <h2 class="panel-head" id="stream-title">Transmisión <span class="tag" data-origin="medido">medido</span></h2>
+            <dl class="metrics">
+              <div><dt>FPS</dt><dd id="m-fps">sin datos</dd></div>
+              <div><dt>Imagen</dt><dd id="m-size">sin datos</dd></div>
+              <div><dt>Datos</dt><dd id="m-rate">sin datos</dd></div>
+              <div><dt>Detección</dt><dd id="m-vision">sin datos</dd></div>
+            </dl>
+          </section>
+          <section class="panel" aria-labelledby="luma-title">
+            <h2 class="panel-head" id="luma-title">Luminancia media <span class="mono" id="m-luma">sin datos</span></h2>
+            <canvas class="chart" id="luma-chart" role="img" aria-label="Luminancia media de los últimos 15 segundos"></canvas>
+            <p class="note">Promedio de los píxeles, de 0 a 255, cinco veces por segundo.</p>
+          </section>
         </div>
       </div>
     </section>

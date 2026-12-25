@@ -4,16 +4,39 @@ import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
 import QRCode from 'qrcode';
-import { WebSocket, WebSocketServer } from 'ws';
+import { WebSocketServer } from 'ws';
 import { Captures } from './captures.js';
 import { openClaude } from './claude.js';
-import { COMMANDS, isId, PHONE_MESSAGES } from './contract.js';
-import { HttpError, readJson, sendError, sendFile, sendJson } from './http-util.js';
+import { isCommand, isId } from './contract.js';
+import { HttpError, readBody, readJson, sendError, sendFile, sendJson } from './http-util.js';
 import { loadIdentity, tokenChecker } from './identity.js';
+import { createLive } from './live.js';
 import { lanHost } from './net.js';
 
-const PANEL_BACKLOG = 1024 * 1024;
 const HEARTBEAT_MS = 10_000;
+const MAX_IMAGE = 32 * 1024 * 1024;
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const VENDOR = new Map([
+  ['three.module.js', ['threeDir', 'three.module.js']],
+  ['three.core.js', ['threeDir', 'three.core.js']],
+  ['mediapipe/vision_bundle.mjs', ['mediapipeDir', 'vision_bundle.mjs']],
+  ...['vision_wasm_internal', 'vision_wasm_module_internal'].flatMap((name) => ['js', 'wasm'].map(
+    (ext) => [`mediapipe/wasm/${name}.${ext}`, ['mediapipeDir', 'wasm', `${name}.${ext}`]],
+  )),
+]);
+const MODELS = new Set(['hand_landmarker.task', 'pose_landmarker_lite.task', 'face_landmarker.task']);
+
+/** Lectura de texto con el OCR de Windows. Si el módulo falla al cargar, el resto del servidor sigue funcionando. */
+async function readImageText(png) {
+  let ocr;
+  try {
+    ocr = await import('./ocr.js');
+  } catch (e) {
+    console.error('[error] lectura de texto:', e.message);
+    throw new HttpError(501, 'La lectura de texto no está disponible en esta PC');
+  }
+  return ocr.readText(png);
+}
 
 const listen = (server, port, host) => new Promise((resolve, reject) => {
   server.once('error', reject);
@@ -69,19 +92,10 @@ export async function startServer(config) {
 
   const phoneWss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
   const panelWss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
-  let phone = null;
-  let device = null;
+  const live = createLive(panelWss.clients);
+  const { announce } = live;
   let panelPort = config.panelPort;
   let phonePort = config.phonePort;
-
-  const toPanel = (data, binary = false) => {
-    for (const ws of panelWss.clients) {
-      // La vista previa se descarta si el navegador no da abasto; los avisos siempre se envían.
-      if (ws.readyState === WebSocket.OPEN && (!binary || ws.bufferedAmount < PANEL_BACKLOG)) ws.send(data, { binary });
-    }
-  };
-  const announce = (message) => toPanel(JSON.stringify(message));
-  const connection = () => ({ type: 'connection', connected: phone !== null, device });
 
   // ---------- Celular ----------
   async function handlePhone(req, res, expectsContinue) {
@@ -116,41 +130,11 @@ export async function startServer(config) {
   phoneServer.on('upgrade', (req, socket, head) => {
     if (!authorized(req.headers.authorization)) return rejectUpgrade(socket, 401);
     if (req.url !== '/live') return rejectUpgrade(socket, 404);
+    socket.setNoDelay(true); // un cuadro o un ack no debe esperar a que se junten más datos
     phoneWss.handleUpgrade(req, socket, head, (ws) => phoneWss.emit('connection', ws, req));
   });
   const phoneTimer = heartbeat(phoneWss);
-  phoneWss.on('connection', (ws) => {
-    phone?.close(4000, 'Otro celular tomó la conexión');
-    phone = ws;
-    device = null;
-    announce(connection());
-    ws.on('message', (data, isBinary) => {
-      if (phone !== ws) return;
-      if (isBinary) {
-        // 8 bytes de tiempo + JPEG
-        if (data.length > 10 && data[8] === 0xff && data[9] === 0xd8) toPanel(data, true);
-        return;
-      }
-      let message;
-      try {
-        message = JSON.parse(data.toString('utf8'));
-      } catch {
-        return;
-      }
-      if (!PHONE_MESSAGES.has(message?.type)) return;
-      if (message.type === 'hello' && typeof message.device === 'string') {
-        device = message.device.slice(0, 80);
-        announce(connection());
-      }
-      toPanel(JSON.stringify(message));
-    });
-    ws.on('close', () => {
-      if (phone !== ws) return;
-      phone = null;
-      device = null;
-      announce(connection());
-    });
-  });
+  phoneWss.on('connection', live.addPhone);
 
   // ---------- Panel ----------
   const hosts = () => [`127.0.0.1:${panelPort}`, `localhost:${panelPort}`];
@@ -160,7 +144,7 @@ export async function startServer(config) {
   function securityHeaders(res) {
     const sockets = hosts().map((h) => `ws://${h}`).join(' ');
     res.setHeader('Content-Security-Policy', [
-      "default-src 'none'", "script-src 'self'", "style-src 'self'", "font-src 'self'",
+      "default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "worker-src 'self'", "style-src 'self'", "font-src 'self'",
       "img-src 'self' data: blob:", "media-src 'self' blob:", `connect-src 'self' ${sockets}`,
       "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
     ].join('; '));
@@ -177,23 +161,30 @@ export async function startServer(config) {
       if (!host) throw new HttpError(503, 'La PC no tiene una red local activa');
       const text = `cameraia://pair?host=${host}&port=${phonePort}&token=${identity.token}&fp=${identity.fp}`;
       const svg = await QRCode.toString(text, { type: 'svg', errorCorrectionLevel: 'M', margin: 2 });
-      return sendJson(res, 200, { qr_svg: svg, host, port: phonePort, connected: phone !== null });
+      return sendJson(res, 200, { qr_svg: svg, host, port: phonePort, connected: live.connected });
     }
     if (route === 'GET captures' && id === undefined) return sendJson(res, 200, await captures.list());
     if (route === 'PUT captures' && action === 'question' && extra === undefined) {
       await captures.setQuestion(id, (await readJson(req)).question);
       return sendJson(res, 200, { ok: true });
     }
+    if (route === 'PUT captures' && action === 'track' && extra === undefined) {
+      return sendJson(res, 200, { ok: true, bytes: await captures.saveTrack(id, req) });
+    }
     if (route === 'DELETE captures' && id && action === undefined) {
       await captures.remove(id);
       return sendJson(res, 200, { ok: true });
     }
     if (route === 'POST command' && id === undefined) {
-      const { action: command } = await readJson(req);
-      if (!COMMANDS.has(command)) throw new HttpError(400, 'Acción no válida');
-      if (phone?.readyState !== WebSocket.OPEN) throw new HttpError(409, 'El celular no está conectado');
-      phone.send(JSON.stringify({ type: 'command', action: command }));
+      const { action: command, value } = await readJson(req);
+      if (!isCommand(command, value)) throw new HttpError(400, 'Acción no válida');
+      if (!live.toPhone({ type: 'command', action: command, value })) throw new HttpError(409, 'El celular no está conectado');
       return sendJson(res, 200, { ok: true });
+    }
+    if (route === 'POST ocr' && id === undefined) {
+      const image = await readBody(req, 'image/png', MAX_IMAGE);
+      if (!image.subarray(0, PNG.length).equals(PNG)) throw new HttpError(400, 'La imagen no es un PNG');
+      return sendJson(res, 200, { text: await (config.readText ?? readImageText)(image) });
     }
     if (route === 'POST claude' && id === undefined) {
       await openClaude(config.launcher);
@@ -219,8 +210,13 @@ export async function startServer(config) {
       return sendFile(req, res, captures.file(parts[1], parts[2]));
     }
     if (parts[0] === 'vendor') {
-      if (parts.length !== 2 || !['three.module.js', 'three.core.js'].includes(parts[1])) throw new HttpError(404, 'No existe');
-      return sendFile(req, res, path.join(config.threeDir, parts[1]));
+      const found = VENDOR.get(parts.slice(1).join('/'));
+      if (!found) throw new HttpError(404, 'No existe');
+      return sendFile(req, res, path.join(config[found[0]], ...found.slice(1)));
+    }
+    if (parts[0] === 'models') {
+      if (parts.length !== 2 || !MODELS.has(parts[1])) throw new HttpError(404, 'No existe');
+      return sendFile(req, res, path.join(config.modelsDir, parts[1]));
     }
     if (parts.some((p) => p.startsWith('.'))) throw new HttpError(404, 'No existe');
     if (parts.at(-1) === '') parts[parts.length - 1] = 'index.html';
@@ -234,10 +230,11 @@ export async function startServer(config) {
   panelServer.on('upgrade', (req, socket, head) => {
     if (!hostOk(req) || !originOk(req)) return rejectUpgrade(socket, 403);
     if (req.url !== '/panel') return rejectUpgrade(socket, 404);
+    socket.setNoDelay(true);
     panelWss.handleUpgrade(req, socket, head, (ws) => panelWss.emit('connection', ws, req));
   });
   const panelTimer = heartbeat(panelWss);
-  panelWss.on('connection', (ws) => ws.send(JSON.stringify(connection())));
+  panelWss.on('connection', live.addPanel);
 
   // ---------- Cambios en disco (subidas, borrados y resultados del analista) ----------
   let changeTimer = null;
@@ -258,6 +255,7 @@ export async function startServer(config) {
   async function close() {
     clearInterval(phoneTimer);
     clearInterval(panelTimer);
+    live.close();
     clearTimeout(changeTimer);
     watcher.close();
     for (const ws of [...phoneWss.clients, ...panelWss.clients]) ws.terminate();

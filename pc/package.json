@@ -13,12 +13,13 @@
     "frames": "node analysis/cli.js frames",
     "verify": "node analysis/cli.js verify",
     "transcribe": "node analysis/cli.js transcribe",
-    "test": "node --test \"server/test/*.test.js\" \"analysis/test/*.test.js\"",
+    "test": "node --test \"server/test/*.test.js\" \"analysis/test/*.test.js\" \"public/js/vision/*.test.js\"",
     "test:server": "node --test \"server/test/*.test.js\"",
     "test:analysis": "node --test \"analysis/test/*.test.js\"",
     "app": "powershell -NoProfile -ExecutionPolicy Bypass -File app/compilar.ps1"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "1.5.0",
     "qrcode": "1.5.4",
     "selfsigned": "5.5.0",
     "three": "0.188.0",

@@ -1,0 +1,246 @@
+// Módulo de visión del panel: detecta, dibuja encima del video y ofrece las herramientas. Contrato en docs/ARQUITECTURA.md.
+import { el } from '../util.js';
+import { createCompute } from './compute.js';
+import { createDetector } from './detector.js';
+import { createInspector } from './inspector.js';
+import { boxFrom, createGestureClassifier, createHistory } from './math.js';
+import { drawArea, drawBlobs, drawEdges, drawSkeleton, drawTarget } from './overlay.js';
+import { createTrackLog } from './track-log.js';
+
+const TOOLS = { inspect: 'Inspector', track: 'Rastrear', count: 'Contar piezas', edges: 'Bordes' };
+const GESTURES = { none: 'ninguno', pinch: 'pellizco', open_hand: 'mano abierta', fist: 'puño' };
+const PARTS = [['hand', 'Manos', true], ['pose', 'Cuerpo', true], ['face', 'Rostro', false]];
+
+/** Lista de medidas `dt/dd` que solo toca el DOM cuando un valor cambia. */
+function readings(names) {
+  const cells = names.map(() => el('dd', { text: 'sin datos' }));
+  const node = el('dl', { class: 'metrics' }, ...names.map((name, i) => el('div', {}, el('dt', { text: name }), cells[i])));
+  const set = (...values) => values.forEach((v, i) => { if (cells[i].textContent !== v) cells[i].textContent = v; });
+  return { node, set };
+}
+
+export function createVision({ mount, snapshot = async () => null }) {
+  const history = createHistory();
+  const classifier = createGestureClassifier();
+  const log = createTrackLog();
+  const saved = (key, usual) => (localStorage.getItem(`vision.${key}`) ?? (usual ? 'si' : 'no')) === 'si';
+  const parts = Object.fromEntries(PARTS.map(([key, , usual]) => [key, saved(key, usual)]));
+  let angles = saved('angles', true);
+  let tool = null;
+  let drag = null; // { from, to } mientras se dibuja una caja
+  let latest = null;
+  let gesture = 'none';
+
+  const vision = {
+    onRepaint: () => {},
+    onGesture: () => {},
+    wants: (tNs) => detector.wants(tNs) || compute.wants(),
+    push,
+    draw,
+    pointer,
+    recording(id) {
+      log.start(id);
+      detector.always = id !== null;
+      show();
+    },
+    takeTrack: (id) => log.take(id),
+    reset,
+    stats: () => detector.stats(),
+  };
+
+  // ---------- Controles ----------
+
+  const check = (text, on, change) => el('label', { class: 'check' },
+    el('input', { type: 'checkbox', checked: on, onchange: (e) => change(e.target.checked) }), text);
+  const remember = (key, on) => localStorage.setItem(`vision.${key}`, on ? 'si' : 'no');
+
+  const status = el('p', { class: 'note', role: 'status' });
+  const seen = readings(['Detectado', 'Gesto', 'Calcula con']);
+  const skeleton = el('section', { class: 'panel', 'aria-labelledby': 'vision-skeleton' },
+    el('h2', { class: 'panel-head', id: 'vision-skeleton' }, 'Esqueleto ', el('span', { class: 'tag', 'data-origin': 'estimado', text: 'estimado' })),
+    el('div', { class: 'row tight vision-parts' },
+      ...PARTS.map(([key, text]) => check(text, parts[key], (on) => {
+        parts[key] = on;
+        remember(key, on);
+        detector.use(key, on);
+        history.clear();
+        latest = null;
+        if (key === 'hand') calm();
+        refresh();
+      })),
+      check('Ángulos', angles, (on) => {
+        angles = on;
+        remember('angles', on);
+        refresh();
+      })),
+    seen.node, status);
+
+  const buttons = Object.entries(TOOLS).map(([key, text]) => el('button', {
+    class: 'button', type: 'button', text, 'aria-pressed': 'false', onclick: () => choose(tool === key ? null : key),
+  }));
+  const slider = (name, props, format, change) => {
+    const output = el('output', { class: 'mono' });
+    const input = el('input', { type: 'range', id: `vision-${name}`, ...props, oninput: () => change(Number(input.value)) });
+    output.htmlFor = input.id;
+    const update = () => { output.textContent = format(Number(input.value)); };
+    input.addEventListener('input', update);
+    return { input, output, update };
+  };
+  const minArea = (v) => 10 ** v; // de 0,01 % a 20 % de la imagen, en escala logarítmica
+  const percent = (v) => `${(minArea(v) * 100).toLocaleString('es', { maximumSignificantDigits: 2 })} %`;
+  const area = slider('area', { min: -4, max: -0.7, step: 0.05 }, percent, (v) => { compute.options.minArea = minArea(v); });
+  const threshold = slider('edges', { min: 5, max: 255, step: 5 }, String, (v) => { compute.options.threshold = v; });
+  const setting = (label, { input, output }) => el('div', { class: 'vision-setting' }, el('label', { htmlFor: input.id, text: label }), input, output);
+
+  const inspector = createInspector({ snapshot, onChange: () => vision.onRepaint() });
+  const tracked = readings(['Estado', 'Velocidad', 'Confianza']);
+  const release = el('button', { class: 'button quiet', type: 'button', text: 'Soltar', onclick: () => compute.release() });
+  const count = readings(['Piezas']);
+  const bodies = {
+    inspect: inspector.node,
+    track: el('div', { class: 'vision-tool' },
+      el('p', { class: 'note', text: 'Arrastra una caja alrededor del objeto en el video. La velocidad se mide sobre la imagen reducida de análisis.' }), tracked.node, release),
+    count: el('div', { class: 'vision-tool' }, count.node, setting('Área mínima', area),
+      el('p', { class: 'note', text: 'Funciona mejor con piezas sueltas sobre un fondo liso.' })),
+    edges: el('div', { class: 'vision-tool' }, setting('Umbral', threshold),
+      el('p', { class: 'note', text: 'Salto de brillo mínimo para marcar un borde. Más bajo muestra más detalle y más ruido.' })),
+  };
+  const problem = el('p', { class: 'note', role: 'status', hidden: true });
+  const tools = el('section', { class: 'panel', 'aria-labelledby': 'vision-tools' },
+    el('h2', { class: 'panel-head', id: 'vision-tools', text: 'Herramientas' }),
+    el('div', { class: 'controls' }, ...buttons), problem, ...Object.values(bodies));
+
+  // ---------- Cálculo ----------
+
+  const detector = createDetector({ onTrack, onChange: () => show() });
+  const compute = createCompute({ onChange: refresh });
+  area.input.value = Math.log10(compute.options.minArea);
+  threshold.input.value = compute.options.threshold;
+  area.update();
+  threshold.update();
+
+  function onTrack(track) {
+    latest = track;
+    history.add(track);
+    log.add(track);
+    if (parts.hand) {
+      const g = classifier.update(track.hands, track.width / track.height);
+      gesture = g.gesture ?? g;
+      vision.onGesture(g);
+    }
+    refresh();
+  }
+
+  async function push(bitmap, tNs) {
+    const forModels = detector.wants(tNs);
+    const forTools = compute.wants();
+    if (forModels && forTools) {
+      try {
+        compute.push(await createImageBitmap(bitmap), tNs);
+      } catch { /* sin memoria para otra copia: la herramienta espera al cuadro siguiente */ }
+      detector.push(bitmap, tNs);
+    } else if (forModels) detector.push(bitmap, tNs);
+    else if (forTools) compute.push(bitmap, tNs);
+    else bitmap.close();
+  }
+
+  // ---------- Dibujo y puntero ----------
+
+  function draw(ctx, box, tNs) {
+    ctx.save();
+    const { edges, boxes, target } = compute.view;
+    if (edges) drawEdges(ctx, edges, box);
+    const track = history.at(tNs);
+    if (track) drawSkeleton(ctx, track, box, angles);
+    if (boxes) drawBlobs(ctx, boxes, box);
+    if (target) drawTarget(ctx, target, box);
+    if (drag) drawArea(ctx, boxFrom(drag.from, drag.to), box);
+    if (tool === 'inspect' && inspector.area) drawArea(ctx, inspector.area, box);
+    ctx.restore();
+  }
+
+  function pointer(kind, x, y) {
+    if (tool === 'inspect') {
+      inspector.pointer(kind, x, y);
+      return;
+    }
+    if (tool !== 'track') return;
+    if (kind === 'down') drag = { from: { x, y }, to: { x, y } };
+    else if (drag && kind === 'cancel') drag = null;
+    else if (drag) {
+      drag.to = { x, y };
+      if (kind === 'up') {
+        compute.follow(boxFrom(drag.from, drag.to));
+        drag = null;
+      }
+    }
+    vision.onRepaint();
+  }
+
+  // ---------- Estado en pantalla ----------
+
+  function choose(value) {
+    tool = value;
+    drag = null;
+    inspector.clear();
+    compute.select(value === 'inspect' ? null : value);
+    show();
+    vision.onRepaint();
+  }
+
+  function show() {
+    const { loading, errors, delegate } = detector.status();
+    const hands = latest?.hands.length ?? 0;
+    const found = [hands && `${hands} ${hands === 1 ? 'mano' : 'manos'}`, latest?.pose && 'cuerpo', latest?.face && 'rostro'].filter(Boolean);
+    seen.set(!latest ? 'sin datos' : found.join(', ') || 'nada', parts.hand && latest ? GESTURES[gesture] : 'sin datos',
+      { GPU: 'tarjeta gráfica', CPU: 'procesador' }[delegate] ?? (delegate ? 'ambos' : 'sin datos'));
+    const messages = [
+      loading.length && `Preparando la detección de ${loading.join(' y ')}. La primera vez tarda unos segundos.`,
+      ...errors,
+      log.full && 'La grabación es muy larga: el esqueleto se guarda solo hasta aquí.',
+    ].filter(Boolean);
+    if (status.textContent !== messages.join(' ')) status.textContent = messages.join(' ');
+    status.hidden = messages.length === 0;
+
+    const view = compute.view;
+    Object.keys(TOOLS).forEach((key, i) => buttons[i].setAttribute('aria-pressed', String(key === tool)));
+    for (const [key, body] of Object.entries(bodies)) body.hidden = key !== tool || (key !== 'inspect' && view.state === 'failed');
+    const text = !view.tool ? '' : view.state === 'loading' ? 'Preparando la herramienta…' : view.state === 'failed' ? view.error : view.note;
+    if (problem.textContent !== text) problem.textContent = text;
+    problem.hidden = text === '';
+    const { target } = view;
+    release.disabled = !target;
+    tracked.set(!target ? 'sin objeto' : target.lost ? 'perdido, buscando' : 'siguiendo',
+      target?.speed != null ? `${target.speed.toFixed(0)} px/s` : 'sin datos',
+      target?.confidence != null ? target.confidence.toFixed(2) : 'sin datos');
+    count.set(view.boxes ? String(view.boxes.length) : 'sin datos');
+  }
+
+  function refresh() {
+    show();
+    vision.onRepaint();
+  }
+
+  /** Sin manos que mirar, el panel no debe quedarse con un gesto a medias. */
+  function calm() {
+    classifier.reset();
+    gesture = 'none';
+    vision.onGesture('none');
+  }
+
+  function reset() {
+    detector.clear();
+    compute.reset();
+    history.clear();
+    inspector.forget();
+    calm();
+    latest = null;
+    drag = null;
+    refresh();
+  }
+
+  mount.replaceChildren(skeleton, tools);
+  for (const [key] of PARTS) if (parts[key]) detector.use(key, true);
+  show();
+  return vision;
+}
