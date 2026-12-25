@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>cameraIA</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Ir al contenido</a>
+  <header class="top">
+    <p class="brand"><img src="icon.svg" alt="" width="22" height="22">cameraIA</p>
+    <nav aria-label="Secciones">
+      <a href="#/vivo" data-view="vivo">En vivo</a>
+      <a href="#/grabaciones" data-view="grabaciones">Grabaciones</a>
+      <a href="#/conexion" data-view="conexion">Conexión</a>
+    </nav>
+    <p class="link" id="link" role="status" data-state="off"><span class="dot" aria-hidden="true"></span><span id="link-text">Buscando el servidor…</span></p>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section id="view-vivo" class="live" hidden aria-label="En vivo">
+      <div class="stage" id="live-stage">
+        <canvas id="live-canvas" role="img" aria-label="Vista en vivo del celular"></canvas>
+        <div class="stage-empty" id="live-empty">
+          <p>El celular no está conectado</p>
+          <a class="button primary" href="#/conexion">Mostrar código QR</a>
+        </div>
+      </div>
+      <div class="live-side">
+        <div class="panel">
+          <h2 class="panel-head">Control <span class="mono" id="live-mode"></span></h2>
+          <div class="row">
+            <button class="button record" id="cmd-record" type="button" disabled>Grabar</button>
+            <button class="button" id="cmd-photo" type="button" disabled>Tomar foto</button>
+            <label class="check"><input type="checkbox" id="live-skeleton" checked> Esqueleto encima</label>
+          </div>
+          <p class="note" id="cmd-note" role="status"></p>
+        </div>
+        <div class="panel">
+          <h2 class="panel-head">Luminancia media <span class="mono" id="m-luma">sin datos</span></h2>
+          <canvas class="chart" id="luma-chart" role="img" aria-label="Luminancia media de los últimos 15 segundos"></canvas>
+          <p class="note">Promedio de los píxeles de cada cuadro recibido, de 0 a 255. Últimos 15 segundos.</p>
+        </div>
+        <div class="panel">
+          <h2 class="panel-head">Transmisión <span class="tag" data-origin="medido">medido</span></h2>
+          <dl class="metrics">
+            <div><dt>Cuadros recibidos</dt><dd id="m-fps">sin datos</dd></div>
+            <div><dt>Tamaño</dt><dd id="m-size">sin datos</dd></div>
+            <div><dt>Red</dt><dd id="m-rate">sin datos</dd></div>
+            <div><dt>Retraso extra</dt><dd id="m-delay">sin datos</dd></div>
+          </dl>
+          <p class="note">Retraso extra: cuánto tarda cada cuadro de más frente al más rápido del último minuto. El retraso total no se puede medir, porque los relojes del celular y de la PC no están sincronizados.</p>
+        </div>
+        <div class="panel">
+          <h2 class="panel-head">Detección <span class="tag" data-origin="estimado">estimado</span></h2>
+          <dl class="metrics" id="live-track"></dl>
+          <p class="note" id="live-track-note"></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-grabaciones" class="library" hidden aria-labelledby="lib-title">
+      <div class="page-head">
+        <h1 id="lib-title">Grabaciones</h1>
+        <p class="note" id="lib-count"></p>
+      </div>
+      <ul class="captures" id="lib-list"></ul>
+      <div class="empty" id="lib-empty" hidden>
+        <p id="lib-empty-text"></p>
+      </div>
+    </section>
+
+    <section id="view-analisis" class="analysis" hidden aria-labelledby="an-title">
+      <div class="page-head">
+        <a class="button quiet" href="#/grabaciones">Volver</a>
+        <h1 id="an-title" class="mono"></h1>
+        <p class="note" id="an-facts"></p>
+        <button class="button primary" id="an-copy" type="button">Copiar orden para Claude</button>
+      </div>
+      <p class="banner" id="an-banner" role="status" hidden></p>
+      <div class="an-grid">
+        <div class="an-main">
+          <div class="panel flush">
+            <div class="panel-head">
+              <div class="switch" role="group" aria-label="Qué se muestra">
+                <button type="button" id="show-video" aria-pressed="true">Video</button>
+                <button type="button" id="show-3d" aria-pressed="false">Espacio 3D</button>
+              </div>
+              <div class="row tight" id="an-layers">
+                <label class="check"><input type="checkbox" id="layer-result" checked> Resultado</label>
+                <label class="check"><input type="checkbox" id="layer-track"> Esqueleto</label>
+              </div>
+            </div>
+            <div class="an-stage" id="an-video-stage">
+              <video id="an-video" playsinline preload="metadata"></video>
+              <canvas id="an-overlay" aria-hidden="true"></canvas>
+              <img id="an-image" alt="" hidden>
+              <p class="stage-empty" id="an-video-empty" hidden></p>
+            </div>
+            <div class="an-stage" id="an-3d-stage" hidden>
+              <canvas id="an-3d" tabindex="0" role="img" aria-label="Nube de puntos y recorrido. Arrastra para girar, rueda para acercar, flechas para girar con el teclado."></canvas>
+              <div id="an-3d-labels" aria-hidden="true"></div>
+              <p class="stage-empty" id="an-3d-empty"></p>
+              <p class="legend" id="an-3d-legend" hidden></p>
+            </div>
+            <div class="transport">
+              <button class="button" id="an-play" type="button">Reproducir</button>
+              <button class="button quiet" id="an-prev" type="button" aria-label="Retroceder un cuadro">−1</button>
+              <button class="button quiet" id="an-next" type="button" aria-label="Avanzar un cuadro">+1</button>
+              <label class="speed">Velocidad
+                <select id="an-speed"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+              </label>
+              <output class="mono" id="an-time">0.000 s</output>
+            </div>
+            <div class="timeline" id="timeline">
+              <input type="range" id="an-seek" min="0" max="0" step="1" value="0" aria-label="Posición en la grabación">
+              <div class="lanes" id="lanes"></div>
+            </div>
+          </div>
+          <div id="series" class="series"></div>
+        </div>
+        <div class="an-side">
+          <form class="panel" id="question-form">
+            <h2 class="panel-head"><label for="question">Pregunta para la IA</label></h2>
+            <textarea id="question" rows="3" maxlength="2000" placeholder="Por ejemplo: ¿a qué velocidad cae la pelota?"></textarea>
+            <div class="row">
+              <button class="button" id="question-save" type="submit">Guardar pregunta</button>
+              <p class="note" id="question-note" role="status"></p>
+            </div>
+          </form>
+          <div class="panel">
+            <h2 class="panel-head">Resultado</h2>
+            <p id="an-summary" class="prose"></p>
+            <ol class="claims" id="claims"></ol>
+            <details class="help">
+              <summary>Qué significa cada etiqueta</summary>
+              <p><span class="tag" data-origin="medido">medido</span> sale directo de un sensor o de los píxeles.</p>
+              <p><span class="tag" data-origin="estimado">estimado</span> sale de un modelo o de un cálculo con supuestos.</p>
+              <p><span class="tag" data-origin="no_concluyente">no concluyente</span> la grabación no alcanza para decidir.</p>
+            </details>
+          </div>
+          <div class="panel">
+            <h2 class="panel-head">Archivos del paquete</h2>
+            <ul class="files" id="files"></ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-conexion" class="connect" hidden aria-labelledby="con-title">
+      <div>
+        <h1 id="con-title">Conecta tu celular</h1>
+        <ol class="steps">
+          <li>Conecta el celular y esta PC a la misma red wifi.</li>
+          <li>En la app cameraIA toca <strong>Conectar PC</strong>.</li>
+          <li>Apunta la cámara a este código.</li>
+        </ol>
+        <p class="note" id="con-host"></p>
+        <p class="note">El código da acceso a esta PC. No lo compartas ni lo muestres en un video.</p>
+      </div>
+      <div class="qr" id="qr"><p class="note" id="qr-note">Pidiendo el código…</p></div>
+    </section>
+  </main>
+
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-text"></p>
+    <div class="row end">
+      <button class="button" id="confirm-no" type="button">Conservar</button>
+      <button class="button danger" id="confirm-yes" type="button">Borrar</button>
+    </div>
+  </dialog>
+  <p class="toast" id="toast" role="status" hidden></p>
+</body>
+</html>
