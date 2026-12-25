@@ -4,7 +4,9 @@
   "private": true,
   "description": "Servidor local, panel y análisis de cameraIA",
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "start": "node server/index.js",
     "prepare-capture": "node analysis/cli.js prepare",
@@ -13,7 +15,8 @@
     "transcribe": "node analysis/cli.js transcribe",
     "test": "node --test \"server/test/*.test.js\" \"analysis/test/*.test.js\"",
     "test:server": "node --test \"server/test/*.test.js\"",
-    "test:analysis": "node --test \"analysis/test/*.test.js\""
+    "test:analysis": "node --test \"analysis/test/*.test.js\"",
+    "app": "powershell -NoProfile -ExecutionPolicy Bypass -File app/compilar.ps1"
   },
   "dependencies": {
     "qrcode": "1.5.4",

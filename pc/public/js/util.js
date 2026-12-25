@@ -86,8 +86,26 @@ function copyBySelection(text) {
 export async function copyOrder(id) {
   const order = `analiza ${id}`;
   const copied = await navigator.clipboard.writeText(order).then(() => true, () => copyBySelection(order));
-  if (copied) toast(`Copiado: ${order}. Pégalo en el chat de Claude.`);
-  else toast(`El navegador no dejó copiar. Escribe en Claude: ${order}`, 'error');
+  const text = copied ? `Copiado: ${order}. Pégalo en Claude con Ctrl+V.` : `El navegador no dejó copiar. Escribe en Claude: ${order}`;
+  await showClaude(text, copied ? 'ok' : 'error');
+}
+
+let openingClaude = false;
+/** Coloca la app de Claude a la derecha del panel. `text` se muestra al terminar, también si Claude no abrió. */
+export async function showClaude(text = '', kind = 'ok') {
+  if (text) toast(text, kind);
+  if (openingClaude) return;
+  openingClaude = true;
+  $('claude').disabled = true;
+  try {
+    await send('POST', '/api/claude');
+    if (text) toast(text, kind);
+  } catch (e) {
+    toast(`${text} ${e.message}`.trim(), 'error');
+  } finally {
+    openingClaude = false;
+    $('claude').disabled = false;
+  }
 }
 
 export const isNum = (v) => typeof v === 'number' && Number.isFinite(v);

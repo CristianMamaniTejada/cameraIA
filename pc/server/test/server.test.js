@@ -17,6 +17,7 @@ let dir;
 let server;
 let panel;
 let free = 1e12;
+let launcher = 'no-existe.exe';
 
 const captures = (...p) => path.join(dir, 'captures', ...p);
 const exists = (file) => fs.access(file).then(() => true, () => false);
@@ -82,6 +83,7 @@ before(async () => {
     capturesDir: captures(), certsDir: path.join(dir, 'certs'), publicDir: path.join(dir, 'public'),
     threeDir: path.resolve(import.meta.dirname, '../../node_modules/three/build'),
     maxFileBytes: 1_000_000, reserveBytes: 1000, freeBytes: async () => free,
+    get launcher() { return launcher; },
   });
   panel = `127.0.0.1:${server.panelPort}`;
 });
@@ -291,4 +293,15 @@ test('elección de IP: evita adaptadores virtuales', () => {
   assert.equal(rankHosts(interfaces)[0].address, '192.168.0.17');
   assert.equal(rankHosts(interfaces, '100.90.1.2')[0].address, '192.168.0.17');
   assert.equal(rankHosts({}).length, 0);
+});
+
+test('abrir Claude: solo desde el panel y con un error que se entienda', async () => {
+  const foreign = await local('POST', '/api/claude', { headers: { Origin: 'http://otro.example' }, body: '{}' });
+  assert.equal(foreign.status, 403);
+  assert.equal((await local('POST', '/api/claude', { body: '{}' })).status, 403);
+  const missing = await change('POST', '/api/claude');
+  assert.equal(missing.status, 501);
+  assert.match(JSON.parse(missing.body).error, /cameraIA\.exe/);
+  launcher = process.execPath; // node no conoce --claude: termina con un código que no es de los nuestros
+  assert.equal((await change('POST', '/api/claude')).status, 502);
 });

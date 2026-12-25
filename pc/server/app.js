@@ -6,6 +6,7 @@ import path from 'node:path';
 import QRCode from 'qrcode';
 import { WebSocket, WebSocketServer } from 'ws';
 import { Captures } from './captures.js';
+import { openClaude } from './claude.js';
 import { COMMANDS, isId, PHONE_MESSAGES } from './contract.js';
 import { HttpError, readJson, sendError, sendFile, sendJson } from './http-util.js';
 import { loadIdentity, tokenChecker } from './identity.js';
@@ -192,6 +193,10 @@ export async function startServer(config) {
       if (!COMMANDS.has(command)) throw new HttpError(400, 'Acción no válida');
       if (phone?.readyState !== WebSocket.OPEN) throw new HttpError(409, 'El celular no está conectado');
       phone.send(JSON.stringify({ type: 'command', action: command }));
+      return sendJson(res, 200, { ok: true });
+    }
+    if (route === 'POST claude' && id === undefined) {
+      await openClaude(config.launcher);
       return sendJson(res, 200, { ok: true });
     }
     throw new HttpError(404, 'No existe');

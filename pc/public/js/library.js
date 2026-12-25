@@ -65,7 +65,7 @@ export function createLibrary() {
           el('p', { class: 'note state', 'data-state': key, text: label })),
         el('div', { class: 'row' },
           el('a', { class: 'button primary', href: `#/analisis/${capture.id}`, text: 'Abrir', 'aria-label': `Abrir ${capture.id}` }),
-          el('button', { class: 'button', type: 'button', text: 'Copiar orden para Claude', onclick: () => copyOrder(capture.id) }),
+          el('button', { class: 'button', type: 'button', text: 'Preguntar a Claude', onclick: () => copyOrder(capture.id) }),
           el('button', { class: 'button danger', type: 'button', text: 'Borrar', 'aria-label': `Borrar ${capture.id}`, onclick: () => remove(capture) })));
     }));
   }

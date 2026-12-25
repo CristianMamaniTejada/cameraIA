@@ -2,7 +2,7 @@
 import { createAnalysis } from './analysis.js';
 import { createLibrary } from './library.js';
 import { createLive } from './live.js';
-import { $, el, getJson } from './util.js';
+import { $, el, getJson, showClaude } from './util.js';
 
 const VIEWS = ['vivo', 'grabaciones', 'analisis', 'conexion'];
 const live = createLive();
@@ -128,6 +128,7 @@ function connect() {
   };
 }
 
+$('claude').addEventListener('click', () => showClaude());
 window.addEventListener('hashchange', route);
 route();
 connect();

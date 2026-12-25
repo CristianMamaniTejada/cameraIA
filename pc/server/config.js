@@ -18,6 +18,7 @@ export function loadConfig() {
     phoneBind: '0.0.0.0',
     host: process.env.CAMERAIA_HOST || null,
     capturesDir: path.resolve(process.env.CAMERAIA_CAPTURES || path.join(pcDir, '..', 'captures')),
+    launcher: path.resolve(process.env.CAMERAIA_LAUNCHER || path.join(pcDir, '..', 'cameraIA.exe')),
     certsDir: path.join(pcDir, '.certs'),
     publicDir: path.join(pcDir, 'public'),
     threeDir: path.join(pcDir, 'node_modules', 'three', 'build'),

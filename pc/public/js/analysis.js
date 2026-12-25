@@ -114,7 +114,7 @@ export function createAnalysis(library) {
   async function loadResult(announce = false) {
     const signal = abort.signal;
     const mine = id;
-    const pending = `Todavía no hay análisis. Copia la orden, pégala en el chat de Claude y el resultado aparecerá aquí: analiza ${mine}`;
+    const pending = `Todavía no hay análisis. Pulsa Preguntar a Claude, pega la orden en el chat y el resultado aparecerá aquí: analiza ${mine}`;
     if (!announce && !capture.has_result) {
       renderResult(null, pending);
       return;

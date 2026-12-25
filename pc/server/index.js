@@ -14,6 +14,10 @@ try {
   const stop = () => server.close().then(() => process.exit(0));
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
+  if (process.env.CAMERAIA_ATTACHED) {
+    // Lo encendió cameraIA.exe: al cerrarse el programa, o si falla, se corta esta entrada y el servidor termina.
+    process.stdin.once('close', stop).on('error', stop).resume();
+  }
 } catch (e) {
   console.error(e.code === 'EADDRINUSE'
     ? `El puerto ${e.port} está ocupado. Cámbialo con CAMERAIA_PANEL_PORT o CAMERAIA_PHONE_PORT.`

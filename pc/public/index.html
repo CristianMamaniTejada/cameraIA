@@ -19,6 +19,7 @@
       <a href="#/conexion" data-view="conexion">Conexión</a>
     </nav>
     <p class="link" id="link" role="status" data-state="off"><span class="dot" aria-hidden="true"></span><span id="link-text">Buscando el servidor…</span></p>
+    <button class="button" id="claude" type="button" title="Pone la app de Claude a la derecha de esta ventana">Abrir Claude al costado</button>
   </header>
 
   <main id="main" tabindex="-1">
@@ -79,7 +80,7 @@
         <a class="button quiet" href="#/grabaciones">Volver</a>
         <h1 id="an-title" class="mono"></h1>
         <p class="note" id="an-facts"></p>
-        <button class="button primary" id="an-copy" type="button">Copiar orden para Claude</button>
+        <button class="button primary" id="an-copy" type="button">Preguntar a Claude</button>
       </div>
       <p class="banner" id="an-banner" role="status" hidden></p>
       <div class="an-grid">
@@ -155,11 +156,12 @@
       <div>
         <h1 id="con-title">Conecta tu celular</h1>
         <ol class="steps">
-          <li>Conecta el celular y esta PC a la misma red wifi.</li>
-          <li>En la app cameraIA toca <strong>Conectar PC</strong>.</li>
-          <li>Apunta la cámara a este código.</li>
+          <li>Conecta el celular a la misma red wifi que esta PC.</li>
+          <li>Abre la app cameraIA en el celular y toca <strong>Conectar PC</strong>.</li>
+          <li>Apunta la cámara del celular a este código. Al conectar, esta ventana pasa sola a la vista en vivo.</li>
         </ol>
         <p class="note" id="con-host"></p>
+        <p class="note">Si no conecta: las redes de invitados suelen impedir que los equipos se vean. Prueba con otra red, o comparte internet desde el celular, conecta la PC a él y vuelve a abrir esta sección para renovar el código.</p>
         <p class="note">El código da acceso a esta PC. No lo compartas ni lo muestres en un video.</p>
       </div>
       <div class="qr" id="qr"><p class="note" id="qr-note">Pidiendo el código…</p></div>
