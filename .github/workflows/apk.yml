@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Pruebas de Rust
         shell: bash
         run: |
@@ -23,8 +23,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v5
         with:
           path: |
             ~/.gradle/caches
@@ -54,7 +54,7 @@ jobs:
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           cd android
-          gradle --no-daemon testDebugUnitTest assembleDebug 2>&1 | tee /tmp/log || { grep -E "^e: |error:|What went wrong|^> |FAILED|requires" /tmp/log | head -45 | sed 's/^/::error::/'; exit 1; }
+          gradle --no-daemon testDebugUnitTest assembleDebug 2>&1 | tee /tmp/log || { { grep -E "^e: |error:" /tmp/log | head -8; sed -n '/What went wrong/,/^\* Try/p' /tmp/log | grep -v '^ *$' | cut -c1-400 | head -60 | paste -sd'~' | sed 's/~/%0A/g'; } | sed 's/^/::error::/'; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: cameraIA-apk
