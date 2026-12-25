@@ -1,0 +1,16 @@
+# Grabaciones privadas: nunca se suben
+captures/
+pc/.certs/
+*.mp4
+*.apk
+*.task
+*.tflite
+node_modules/
+build/
+.gradle/
+.kotlin/
+local.properties
+target/
+**/jniLibs/
+__pycache__/
+*.log

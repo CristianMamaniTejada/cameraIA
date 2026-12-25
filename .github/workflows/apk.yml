@@ -1,0 +1,61 @@
+name: APK
+on:
+  push:
+    paths: ["android/**", "rust/**", ".github/workflows/apk.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pruebas de Rust
+        shell: bash
+        run: |
+          cd rust/core
+          cargo test --release 2>&1 | tee /tmp/log || { grep -E "^error|panicked|FAILED|-->" /tmp/log | head -40 | sed 's/^/::error::/'; exit 1; }
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('android/**/*.kts') }}
+          restore-keys: gradle-
+      - name: Compilar Rust para Android
+        shell: bash
+        run: |
+          rustup target add aarch64-linux-android
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          cd rust/core
+          cargo build --release --target aarch64-linux-android 2>&1 | tee /tmp/log || { grep -E "^error|-->" /tmp/log | head -40 | sed 's/^/::error::/'; exit 1; }
+          mkdir -p ../../android/app/src/main/jniLibs/arm64-v8a
+          cp target/aarch64-linux-android/release/libcameraia_core.so ../../android/app/src/main/jniLibs/arm64-v8a/
+      - name: Descargar modelos de MediaPipe
+        run: |
+          mkdir -p android/app/src/main/assets && cd android/app/src/main/assets
+          B=https://storage.googleapis.com/mediapipe-models
+          curl -fsSLO $B/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task
+          curl -fsSLO $B/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task
+          curl -fsSLO $B/face_landmarker/face_landmarker/float16/latest/face_landmarker.task
+          ls -l
+      - name: Compilar APK
+        shell: bash
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          cd android
+          gradle --no-daemon testDebugUnitTest assembleDebug 2>&1 | tee /tmp/log || { grep -E "^e: |error:|What went wrong|^> |FAILED|requires" /tmp/log | head -45 | sed 's/^/::error::/'; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cameraIA-apk
+          path: android/app/build/outputs/apk/debug/*.apk
