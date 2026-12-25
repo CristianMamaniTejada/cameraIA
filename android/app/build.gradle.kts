@@ -10,16 +10,26 @@ android {
         applicationId = "com.cameraia.app"
         minSdk = 28
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+        // ARCore y el lector de QR traen código nativo; solo hace falta el de los teléfonos actuales.
         ndk { abiFilters += "arm64-v8a" }
+    }
+    buildTypes {
+        release {
+            // Una versión depurable ejecuta Compose mucho más lento. Usa la misma firma que la de depuración para que se
+            // instale encima de la anterior sin perder las grabaciones.
+            isDebuggable = false
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
+        }
     }
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    androidResources { noCompress += listOf("task", "tflite") }
+    lint { checkReleaseBuilds = false }
 }
 
 dependencies {
@@ -37,9 +47,7 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.camera:camera-video:$camerax")
     implementation("androidx.camera:camera-view:$camerax")
-    implementation("com.google.mediapipe:tasks-vision:1.5.0")
     implementation("com.google.ar:core:1.58.0")
-    implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     testImplementation("junit:junit:4.13.2")

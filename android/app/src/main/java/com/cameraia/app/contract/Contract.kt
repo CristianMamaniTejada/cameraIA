@@ -1,56 +1,66 @@
 package com.cameraia.app.contract
 
-import android.graphics.Bitmap
 import android.view.View
 import java.io.File
 import kotlinx.coroutines.flow.StateFlow
 
-/** Contrato entre las partes de la app. Ver docs/ARQUITECTURA.md. Solo lo edita el integrador. */
-
-/** Cuadro vertical, sin espejo. El receptor no guarda [bitmap] después de volver de la llamada: si lo necesita, lo copia. */
-class Frame(val tNs: Long, val bitmap: Bitmap)
-
-class Hand(val side: String, val score: Float, val pts: List<FloatArray>)
-class FaceData(val pts: List<FloatArray>, val blinkL: Float, val blinkR: Float)
-
-/** Puntos normalizados 0..1. [pose] trae x, y, z, visibilidad. */
-class TrackData(val tNs: Long, val hands: List<Hand>, val pose: List<FloatArray>?, val face: FaceData?)
-
-enum class Gesture { NONE, PINCH, OPEN_HAND, FIST }
-
-data class VisionOptions(val hands: Boolean = true, val pose: Boolean = false, val face: Boolean = false)
-
-/** Agente 2, paquete vision: clase `VisionEngineImpl(context: Context)`. */
-interface VisionEngine {
-    val track: StateFlow<TrackData?>
-    val gesture: StateFlow<Gesture>
-    val error: StateFlow<String?>
-    fun setOptions(options: VisionOptions)
-    /** Se llama desde el hilo de análisis de la cámara. Descarta cuadros si va atrasado; no bloquea. */
-    fun submit(frame: Frame)
-    /** Escribe track.jsonl en [dir] hasta [stopLog]. */
-    fun startLog(dir: File)
-    fun stopLog()
-    fun close()
-}
+/** Contrato entre las partes de la app. Ver docs/ARQUITECTURA.md: el celular es la cámara y la PC hace el análisis. */
 
 enum class LinkState { DISCONNECTED, CONNECTING, CONNECTED, ERROR }
 data class UploadState(val captureId: String, val sent: Long, val total: Long, val done: Boolean, val error: String?)
 
-/** Agente 2, paquete link: clase `PcLinkImpl(context: Context)`. */
+/** Orden del panel de la PC. */
+sealed interface PcCommand {
+    data object RecordStart : PcCommand
+    data object RecordStop : PcCommand
+    data object Snapshot : PcCommand
+    data object SwitchLens : PcCommand
+    data object ScanStart : PcCommand
+    data object ScanStop : PcCommand
+    data class Torch(val on: Boolean) : PcCommand
+    data class Zoom(val ratio: Float) : PcCommand
+    data class Question(val text: String) : PcCommand
+}
+
+/** Lo que el panel sabe del celular. [width] y [height] son los de la imagen ya vertical; 0 si todavía no hay video. */
+data class PhoneStatus(
+    val scanMode: Boolean,
+    val recording: Boolean,
+    val capture: String?,
+    val lens: String,
+    val canSwitch: Boolean,
+    val hasTorch: Boolean,
+    val torch: Boolean,
+    val zoom: Float,
+    val minZoom: Float,
+    val maxZoom: Float,
+    val codec: String,
+    val width: Int,
+    val height: Int,
+    /** Cuadros enviados en el último segundo, medidos. */
+    val fps: Int,
+    val error: String?,
+    /** Solo en modo escaneo. */
+    val scan: ScanState?,
+)
+
+/** Paquete link: clase `PcLinkImpl(context: Context)`. */
 interface PcLink {
     val state: StateFlow<LinkState>
     val message: StateFlow<String?>
     val upload: StateFlow<UploadState?>
-    /** Acciones pedidas desde el panel: record_start, record_stop, snapshot. Se invoca en el hilo principal. */
-    var onCommand: ((String) -> Unit)?
+    /** Se invoca en el hilo principal. */
+    var onCommand: ((PcCommand) -> Unit)?
+    /** El panel necesita un cuadro clave. Se invoca en cualquier hilo y no debe bloquear. */
+    var onKeyframe: (() -> Unit)?
     /** Devuelve false si el texto del QR no es válido. */
     fun pair(qrText: String): Boolean
     fun disconnect()
-    /** Vista previa en vivo. Descarta cuadros si la red va lenta; no bloquea. */
-    fun sendPreview(frame: Frame)
-    fun sendTrack(track: TrackData)
-    fun sendStatus(recording: Boolean, mode: String)
+    /** False si hay demasiado video sin confirmar. Se consulta antes de comprimir: un cuadro ya comprimido no se tira. */
+    fun hasRoom(): Boolean
+    /** [message] es el binario completo del contrato, con su cabecera. No bloquea. False si no se pudo mandar. */
+    fun sendVideo(message: ByteArray, tNs: Long): Boolean
+    fun sendStatus(status: PhoneStatus)
     /** Sube todos los archivos de [dir]; el nombre de la carpeta es el id. Conserva los archivos locales. */
     fun uploadCapture(dir: File)
     fun close()
@@ -61,7 +71,7 @@ data class MotionState(
     val lat: Double?, val lon: Double?, val accuracyM: Float?,
 )
 
-/** Agente 3, paquete motion: clase `MotionRecorderImpl(context: Context)`. */
+/** Paquete motion: clase `MotionRecorderImpl(context: Context)`. */
 interface MotionRecorder {
     val state: StateFlow<MotionState?>
     fun start()
@@ -79,7 +89,7 @@ data class ScanState(
 )
 
 /**
- * Agente 3, paquete motion: clase `SpaceScannerImpl(activity: Activity)`. Usa ARCore, que toma la cámara en exclusiva:
+ * Paquete motion: clase `SpaceScannerImpl(activity: Activity)`. Usa ARCore, que toma la cámara en exclusiva:
  * la interfaz cierra CameraX antes de llamar a [start].
  */
 interface SpaceScanner {
@@ -93,19 +103,4 @@ interface SpaceScanner {
     /** Distancia en metros entre dos toques de la vista, o null si no hay superficie. */
     fun measure(x1: Float, y1: Float, x2: Float, y2: Float): Float?
     fun stop()
-}
-
-/** Agente 3, paquete motion: `object NativeCore : CoreMath`, sobre libcameraia_core.so, con error claro si no carga. */
-interface CoreMath {
-    val available: Boolean
-    /** Mapa de bordes: entra RGBA (w*h*4) y sale ARGB por píxel, acento sobre transparente. */
-    fun edges(rgba: ByteArray, w: Int, h: Int, threshold: Int): IntArray
-    /** Cajas [x,y,w,h] normalizadas de piezas separadas del fondo, de área mínima [minArea] (fracción de la imagen). */
-    fun countBlobs(rgba: ByteArray, w: Int, h: Int, minArea: Float): FloatArray
-    /** Inicia el seguimiento de una caja normalizada. */
-    fun trackerInit(rgba: ByteArray, w: Int, h: Int, box: FloatArray)
-    /** Devuelve [x,y,w,h,confianza], o null si se perdió. */
-    fun trackerUpdate(rgba: ByteArray, w: Int, h: Int): FloatArray?
-    /** Suaviza puntos (One Euro). [key] separa series distintas. */
-    fun smooth(key: Int, tNs: Long, values: FloatArray): FloatArray
 }

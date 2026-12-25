@@ -2,9 +2,9 @@ package com.cameraia.app.camera
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Matrix
 import android.hardware.camera2.CameraCharacteristics
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.util.Range
@@ -37,9 +37,8 @@ import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
-import com.cameraia.app.contract.Frame
+import com.cameraia.app.motion.PlaneView
 import java.io.File
-import java.nio.ByteBuffer
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import kotlin.math.max
@@ -67,7 +66,8 @@ data class CameraUi(
     val minZoom: Float = 1f,
     val maxZoom: Float = 1f,
     val canRecord: Boolean = false,
-    val canAnalyze: Boolean = false,
+    /** False si este equipo no deja sacar cuadros para el video en vivo con esta cámara. */
+    val canStream: Boolean = false,
     /** FPS pedidos a la cámara; null si la cámara decide. No es una medida. */
     val requestedFps: Int? = null,
     /** Qué se tuvo que recortar para que la cámara funcione en este equipo. */
@@ -78,8 +78,11 @@ data class CameraUi(
 /** Resultado de una grabación. [startNs] es el instante estimado del primer cuadro de video. */
 class RecordingResult(val file: File, val startNs: Long, val durationMs: Long, val error: String?)
 
-/** CameraX: vista previa, video con audio y cuadros de análisis. Todo salvo [onFrame] ocurre en el hilo principal. */
-class CameraController(private val activity: ComponentActivity, private val onFrame: (Frame) -> Unit) {
+/**
+ * CameraX: vista previa, grabación con audio y cuadros para el video en vivo. Todo salvo [onFrame] ocurre en el hilo
+ * principal; [onFrame] corre en el de análisis y no puede guardar el cuadro.
+ */
+class CameraController(private val activity: ComponentActivity, private val onFrame: (YuvFrame) -> Unit) {
     val previewView = PreviewView(activity).apply {
         // TextureView: respeta el recorte de Compose y permite leer la imagen con getBitmap().
         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
@@ -89,14 +92,19 @@ class CameraController(private val activity: ComponentActivity, private val onFr
     private val _state = MutableStateFlow(CameraUi())
     val state: StateFlow<CameraUi> = _state.asStateFlow()
 
-    private val analysisThread = Executors.newSingleThreadExecutor { r -> Thread(r, "analisis-camara") }
+    private val analysisThread = Executors.newSingleThreadExecutor { r ->
+        Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY)
+            r.run()
+        }, "analisis-camara")
+    }
     private val mainExecutor: Executor = ContextCompat.getMainExecutor(activity)
     private var provider: ProcessCameraProvider? = null
     private var camera: Camera? = null
     private var video: VideoCapture<Recorder>? = null
     private var recording: Recording? = null
 
-    private class Plan(val video: Boolean, val analysis: Boolean, val quality: Quality, val fps: Int?, val notice: String?)
+    private class Plan(val video: Boolean, val stream: Boolean, val quality: Quality, val fps: Int?, val notice: String?)
 
     suspend fun open(lens: Lens, prefer60: Boolean) {
         try {
@@ -122,11 +130,11 @@ class CameraController(private val activity: ComponentActivity, private val onFr
         val plans = buildList {
             if (prefer60) add(Plan(true, true, Quality.FHD, 60, null))
             add(Plan(true, true, Quality.FHD, 30, null))
-            add(Plan(true, true, Quality.HD, 30, "Video en HD: este equipo no admite FHD junto con el análisis"))
-            add(Plan(true, true, Quality.LOWEST, null, "Video en calidad baja: es lo que este equipo admite junto con el análisis"))
-            add(Plan(true, false, Quality.FHD, null, "Este equipo no puede grabar y analizar a la vez: sin esqueleto, rastreo ni vista en la PC"))
-            add(Plan(false, true, Quality.FHD, null, "Este equipo no puede grabar con esta cámara: solo análisis"))
-            add(Plan(false, false, Quality.FHD, null, "Solo vista previa: este equipo no admite grabar ni analizar con esta cámara"))
+            add(Plan(true, true, Quality.HD, 30, "Graba en HD: este equipo no admite FHD junto con el video en vivo"))
+            add(Plan(true, true, Quality.LOWEST, null, "Graba en calidad baja: es lo que este equipo admite junto con el video en vivo"))
+            add(Plan(false, true, Quality.FHD, 30, "Este equipo no puede grabar y mandar video a la vez con esta cámara: solo manda video a la PC"))
+            add(Plan(true, false, Quality.FHD, null, "Este equipo no puede mandar video en vivo con esta cámara: solo graba"))
+            add(Plan(false, false, Quality.FHD, null, "Solo vista previa: este equipo no admite grabar ni mandar video con esta cámara"))
         }
         var last: Exception? = null
         for (plan in plans) {
@@ -154,17 +162,17 @@ class CameraController(private val activity: ComponentActivity, private val onFr
         } else {
             null
         }
-        if (plan.analysis) {
+        if (plan.stream) {
             val analysis = ImageAnalysis.Builder()
-                .setResolutionSelector(wide(Size(ANALYSIS_LONG, ANALYSIS_SHORT)))
+                .setResolutionSelector(wide(Size(STREAM_LONG, STREAM_SHORT)))
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
-                .setOutputImageRotationEnabled(true)
+                // Tal como sale del sensor: convertir y girar cada cuadro es lo que más tiempo costaba.
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
                 .build()
             val timestampSource = Camera2Interop.getCameraCharacteristics(info)
                 .get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE)
-            val converter = FrameConverter(SensorClock(timestampSource))
-            analysis.setAnalyzer(analysisThread) { image -> analyze(image, converter) }
+            val clock = SensorClock(timestampSource)
+            analysis.setAnalyzer(analysisThread) { image -> analyze(image, clock) }
             useCases += analysis
         }
 
@@ -184,7 +192,7 @@ class CameraController(private val activity: ComponentActivity, private val onFr
         video = capture
         _state.value = CameraUi(
             open = true, lens = lens, canSwitch = canSwitch, hasTorch = bound.cameraInfo.hasFlashUnit(),
-            canRecord = capture != null, canAnalyze = plan.analysis, requestedFps = plan.fps, notice = plan.notice,
+            canRecord = capture != null, canStream = plan.stream, requestedFps = plan.fps, notice = plan.notice,
         )
         observe(bound.cameraInfo)
         return true
@@ -218,16 +226,16 @@ class CameraController(private val activity: ComponentActivity, private val onFr
         else -> "Fallo de la cámara (código $code)"
     }
 
-    private fun analyze(image: ImageProxy, converter: FrameConverter) {
-        val frame = try {
-            converter.convert(image)
+    private fun analyze(image: ImageProxy, clock: SensorClock) {
+        try {
+            val (y, u, v) = image.planes.map { PlaneView(it.buffer, it.rowStride, it.pixelStride) }
+            val tNs = clock.toElapsed(image.imageInfo.timestamp)
+            onFrame(YuvFrame(y, u, v, image.width, image.height, image.imageInfo.rotationDegrees / 90, tNs))
         } catch (e: RuntimeException) {
             Log.e(TAG, "Cuadro descartado", e)
-            null
         } finally {
             image.close()
         }
-        if (frame != null) onFrame(frame)
     }
 
     /** Suelta la cámara y espera a que el sistema confirme el cierre, para que ARCore pueda tomarla. */
@@ -337,65 +345,8 @@ class CameraController(private val activity: ComponentActivity, private val onFr
 
     private companion object {
         const val TAG = "CameraController"
-        const val ANALYSIS_LONG = 960
-        const val ANALYSIS_SHORT = 540
+        const val STREAM_LONG = 1280
+        const val STREAM_SHORT = 720
         const val CLOSE_TIMEOUT_MS = 2500L
-    }
-}
-
-/** Pasa un ImageProxy RGBA a un Bitmap vertical reutilizado. Solo se usa desde el hilo de análisis. */
-private class FrameConverter(private val clock: SensorClock) {
-    private var pixels = ByteArray(0)
-    private var raw: Bitmap? = null
-    private var upright: Bitmap? = null
-
-    fun convert(image: ImageProxy): Frame {
-        val tNs = clock.toElapsed(image.imageInfo.timestamp)
-        val w = image.width
-        val h = image.height
-        val source = reuse(raw, w, h).also { raw = it }
-        fill(source, image)
-
-        // Con setOutputImageRotationEnabled el giro restante es 0; se conserva por si un equipo no lo aplica.
-        val degrees = image.imageInfo.rotationDegrees
-        val scale = min(1f, MAX_LONG.toFloat() / max(w, h))
-        if (degrees == 0 && scale > 0.9f) return Frame(tNs, source)
-
-        val turned = degrees % 180 != 0
-        val outW = Math.round((if (turned) h else w) * scale)
-        val outH = Math.round((if (turned) w else h) * scale)
-        val out = reuse(upright, outW, outH).also { upright = it }
-        val matrix = Matrix().apply {
-            postTranslate(-w / 2f, -h / 2f)
-            postRotate(degrees.toFloat())
-            postScale(scale, scale)
-            postTranslate(outW / 2f, outH / 2f)
-        }
-        Canvas(out).drawBitmap(source, matrix, null)
-        return Frame(tNs, out)
-    }
-
-    private fun reuse(bitmap: Bitmap?, w: Int, h: Int): Bitmap =
-        if (bitmap != null && bitmap.width == w && bitmap.height == h) bitmap else Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-
-    private fun fill(target: Bitmap, image: ImageProxy) {
-        val plane = image.planes[0]
-        val buffer = plane.buffer
-        val row = target.width * 4
-        buffer.rewind()
-        if (plane.rowStride == row) {
-            target.copyPixelsFromBuffer(buffer)
-            return
-        }
-        if (pixels.size != row * target.height) pixels = ByteArray(row * target.height)
-        for (y in 0 until target.height) {
-            buffer.position(y * plane.rowStride)
-            buffer.get(pixels, y * row, row)
-        }
-        target.copyPixelsFromBuffer(ByteBuffer.wrap(pixels))
-    }
-
-    private companion object {
-        const val MAX_LONG = 960
     }
 }

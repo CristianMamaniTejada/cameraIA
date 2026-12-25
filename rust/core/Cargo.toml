@@ -1,6 +1,6 @@
 [package]
 name = "cameraia_core"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 
 [lib]
@@ -11,5 +11,3 @@ opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
-# Hace falta "unwind" para que catch_unwind detenga un panic antes de llegar a la JVM.
-panic = "unwind"

@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** Iconos propios sobre una cuadrícula de 24 unidades. */
-enum class Glyph { LIBRARY, PHOTO, FLIP, SETTINGS, TORCH, HAND, LINK, QUESTION, TRASH, CLOSE, PIN }
+enum class Glyph { LIBRARY, PHOTO, FLIP, SETTINGS, TORCH, LINK, QUESTION, TRASH, CLOSE, PIN }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, tint: Color, size: Dp = 24.dp) {
@@ -74,10 +74,6 @@ private class Pen(private val scope: DrawScope, private val color: Color) {
                 circle(9f, 7f, 2f, filled = true); circle(15f, 12f, 2f, filled = true); circle(8f, 17f, 2f, filled = true)
             }
             Glyph.TORCH -> poly(13f, 3f, 6f, 13.5f, 11.5f, 13.5f, 10.5f, 21f, 18f, 10f, 12.5f, 10f, close = true)
-            Glyph.HAND -> {
-                poly(8f, 13f, 8f, 5.5f); poly(11f, 12f, 11f, 3.5f); poly(14f, 12f, 14f, 4.5f); poly(17f, 13f, 17f, 7f)
-                poly(17f, 13f, 17f, 16f, 14.5f, 20.5f, 9.5f, 20.5f, 4.5f, 14f, 6f, 12.5f, 8f, 14.5f)
-            }
             Glyph.LINK -> {
                 box(3f, 5f, 18f, 11f, 1.5f)
                 line(12f, 16f, 12f, 20f); line(8f, 20f, 16f, 20f)

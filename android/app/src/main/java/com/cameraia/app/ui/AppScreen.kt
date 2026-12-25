@@ -2,11 +2,9 @@ package com.cameraia.app.ui
 
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,17 +22,13 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,7 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -55,16 +48,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cameraia.app.camera.CameraUi
 import com.cameraia.app.contract.LinkState
 import com.cameraia.app.contract.MotionState
+import com.cameraia.app.contract.ScanState
 import com.cameraia.app.contract.UploadState
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 @Composable
 fun AppScreen(controller: AppController, onAskCamera: () -> Unit, onLocation: (Boolean) -> Unit) {
     val ui by controller.ui.collectAsStateWithLifecycle()
     val camera by controller.camera.state.collectAsStateWithLifecycle()
-    val stats by controller.stats.collectAsStateWithLifecycle()
 
     Box(Modifier.fillMaxSize().background(Ink.Bg)) {
         if (!ui.cameraGranted) {
@@ -73,33 +68,33 @@ fun AppScreen(controller: AppController, onAskCamera: () -> Unit, onLocation: (B
             BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))) {
                 val stageW = min(maxWidth, maxHeight * 9f / 16f)
                 val stage = Modifier.align(Alignment.TopCenter).size(stageW, stageW * 16f / 9f)
-                if (ui.mode == Mode.SCAN) {
+                when {
+                    ui.mode == Mode.CAMERA -> CameraStage(controller, stage)
                     // El escáner solo existe cuando ya tiene la cámara para él.
-                    if (ui.scanReady) {
+                    ui.scanReady -> {
                         val scan by controller.scanner.state.collectAsStateWithLifecycle()
                         ScanStage(controller, scan, stage)
-                    } else {
-                        Box(stage, contentAlignment = Alignment.Center) { Text("Pasando la cámara al escáner…", style = Type.Small) }
                     }
-                } else {
-                    CameraStage(controller, ui, camera, stats, stage)
+                    else -> Box(stage, contentAlignment = Alignment.Center) { Text("Pasando la cámara al escáner…", style = Type.Small) }
                 }
                 Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
                     TopBar(controller, ui)
-                    Hud(controller, ui, camera, stats)
+                    Column(Modifier.padding(start = 16.dp, top = 2.dp)) {
+                        if (ui.mode == Mode.CAMERA) LiveReading(controller)
+                        if (ui.location) PlaceReading(controller)
+                    }
                 }
-                if (ui.mode != Mode.SCAN) SideRail(controller, ui, camera, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp))
-                BottomPanel(controller, ui, camera, onAskCamera, Modifier.align(Alignment.BottomCenter))
+                if (ui.mode == Mode.CAMERA) SideRail(controller, camera, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp))
+                BottomPanel(controller, ui, camera, Modifier.align(Alignment.BottomCenter))
             }
             when (ui.sheet) {
                 Sheet.NONE -> Unit
                 Sheet.PAIR -> PairSheet(controller, ui)
-                Sheet.LIBRARY -> LibrarySheet(controller)
+                Sheet.LIBRARY -> LibrarySheet(controller, ui)
                 Sheet.SETTINGS -> SettingsSheet(controller, ui, onAskCamera, onLocation)
                 Sheet.QUESTION -> QuestionSheet(controller, ui)
             }
             BackHandler(enabled = ui.sheet != Sheet.NONE) { controller.openSheet(Sheet.NONE) }
-            BackHandler(enabled = ui.sheet == Sheet.NONE && ui.inspection != null) { controller.closeInspection() }
         }
     }
 }
@@ -113,7 +108,7 @@ private fun PermissionScreen(onAskCamera: () -> Unit) {
         Text("cameraIA necesita la cámara", style = Type.Title)
         Spacer(Modifier.size(12.dp))
         Text(
-            "La cámara sirve para grabar, medir y dibujar el esqueleto. El micrófono registra golpes y voz para el análisis; " +
+            "El teléfono es la cámara y tu PC hace el análisis. El micrófono registra golpes y voz en las grabaciones; " +
                 "sin él se graba video mudo. Nada sale del teléfono hasta que emparejas tu PC.",
             style = Type.Body, color = Ink.Soft,
         )
@@ -190,25 +185,27 @@ private fun RecordingBadge(ui: AppUi) {
     }
 }
 
-/** Lecturas en vivo. Solo muestra lo que existe; si falta un dato, lo dice. */
+/** Medidas del video en vivo, dos veces por segundo. Está aparte para que solo se redibujen estas líneas. */
 @Composable
-private fun Hud(controller: AppController, ui: AppUi, camera: CameraUi, stats: FrameStats?) {
-    val motion by controller.motion.state.collectAsStateWithLifecycle()
-    Column(Modifier.padding(start = 16.dp, top = 2.dp)) {
-        if (ui.mode != Mode.SCAN) {
-            val frames = if (stats == null || !camera.open) "sin cuadros de análisis"
-            else String.format(Locale.ROOT, "%d×%d  %.1f FPS", stats.width, stats.height, stats.fps)
-            HudLine(frames)
-            HudLine(String.format(Locale.ROOT, "zoom %.1f×", camera.zoom) + (camera.requestedFps?.let { "  video a $it FPS (pedido)" } ?: ""))
-        }
-        HudLine(orientation(motion))
-        if (ui.location) HudLine(position(motion), Ink.Warn)
+private fun LiveReading(controller: AppController) {
+    val stats by controller.streamer.stats.collectAsStateWithLifecycle()
+    val s = stats
+    if (s == null) {
+        HudLine("sin video en vivo", Ink.Soft)
+        return
     }
+    HudLine(String.format(Locale.ROOT, "%s %d×%d  %.0f FPS enviados", if (s.codec == "h264") "H.264" else "JPEG", s.width, s.height, s.fps))
+    val encode = s.encodeMs?.let { String.format(Locale.ROOT, "compresión %.0f ms", it) } ?: "compresión sin datos"
+    HudLine("$encode  saltados ${s.skipped}/s", if (s.skipped > 0) Ink.Warn else Ink.Text)
 }
 
-private fun orientation(m: MotionState?): String =
-    if (m == null) "orientación sin datos"
-    else "guiñada ${m.yawDeg.roundToInt()}°  cabeceo ${m.pitchDeg.roundToInt()}°  alabeo ${m.rollDeg.roundToInt()}°"
+@Composable
+private fun PlaceReading(controller: AppController) {
+    // La orientación cambia 15 veces por segundo; aquí solo interesa la posición.
+    val places = remember(controller) { controller.motion.state.map(::position).distinctUntilChanged() }
+    val place by places.collectAsStateWithLifecycle(initialValue = position(null))
+    HudLine(place, Ink.Warn)
+}
 
 private fun position(m: MotionState?): String {
     val lat = m?.lat
@@ -224,7 +221,7 @@ private fun HudLine(text: String, color: Color = Ink.Text) {
 }
 
 @Composable
-private fun SideRail(controller: AppController, ui: AppUi, camera: CameraUi, modifier: Modifier) {
+private fun SideRail(controller: AppController, camera: CameraUi, modifier: Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (camera.hasTorch) {
             IconAction(
@@ -232,14 +229,6 @@ private fun SideRail(controller: AppController, ui: AppUi, camera: CameraUi, mod
                 onClick = { controller.camera.setTorch(!camera.torchOn) }, active = camera.torchOn,
             )
         }
-        IconAction(
-            Glyph.HAND, if (ui.gestures) "Desactivar gestos" else "Activar gestos",
-            onClick = {
-                controller.setGestures(!ui.gestures)
-                if (!ui.gestures) controller.say("Gestos: mano abierta, foto. Puño 1 s, grabar o detener. Pellizco y subir o bajar, zoom.")
-            },
-            active = ui.gestures,
-        )
         if (camera.maxZoom > camera.minZoom) {
             val steps = listOf(1f, 2f, 5f).filter { it in camera.minZoom..camera.maxZoom }
             val next = steps.firstOrNull { it > camera.zoom + 0.05f } ?: steps.firstOrNull() ?: camera.minZoom
@@ -257,12 +246,11 @@ private fun SideRail(controller: AppController, ui: AppUi, camera: CameraUi, mod
 }
 
 @Composable
-private fun BottomPanel(controller: AppController, ui: AppUi, camera: CameraUi, onAskCamera: () -> Unit, modifier: Modifier) {
+private fun BottomPanel(controller: AppController, ui: AppUi, camera: CameraUi, modifier: Modifier) {
     val message by controller.message.collectAsStateWithLifecycle()
-    val visionError by controller.vision.error.collectAsStateWithLifecycle()
-    val coreError by controller.core.error.collectAsStateWithLifecycle()
     val upload by controller.link.upload.collectAsStateWithLifecycle()
     var hiddenUpload by remember { mutableStateOf<UploadState?>(null) }
+    val scanning = ui.mode == Mode.SCAN
 
     message?.let { shown ->
         LaunchedEffect(shown) {
@@ -273,10 +261,9 @@ private fun BottomPanel(controller: AppController, ui: AppUi, camera: CameraUi, 
     Column(modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             message?.let { Notice(it.text, if (it.isError) Ink.Error else Ink.Accent) }
-            if (ui.mode != Mode.SCAN) {
+            if (!scanning) {
                 camera.error?.let { Notice(it, Ink.Error, "Reintentar", controller::retryCamera) }
                 camera.notice?.let { Notice(it, Ink.Warn) }
-                visionError?.let { if (ui.mode == Mode.SKELETON || ui.gestures) Notice("Visión: $it", Ink.Error) }
             }
             upload?.let { u -> if (u != hiddenUpload) UploadCard(u) { hiddenUpload = u } }
             ui.lastCaptureId?.let { id -> if (upload?.captureId != id) LastCaptureCard(controller, id) }
@@ -284,19 +271,18 @@ private fun BottomPanel(controller: AppController, ui: AppUi, camera: CameraUi, 
         Spacer(Modifier.size(6.dp))
         Column(Modifier.fillMaxWidth().background(Ink.Panel.copy(alpha = 0.94f))) {
             Divider()
-            ModeControls(controller, ui, coreError)
-            ModeStrip(controller, ui)
+            if (scanning) ScanPanel(controller, ui)
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconAction(Glyph.LIBRARY, "Grabaciones", { controller.openSheet(Sheet.LIBRARY) })
-                IconAction(Glyph.PHOTO, "Tomar foto", controller::takePhoto, enabled = ui.mode != Mode.SCAN && camera.open)
+                IconAction(Glyph.PHOTO, "Tomar foto", controller::takePhoto, enabled = !scanning && camera.open)
                 RecordButton(ui.rec, controller::toggleRecording)
                 IconAction(
                     Glyph.FLIP, "Cambiar entre cámara trasera y frontal", controller::switchLens,
-                    enabled = camera.canSwitch && ui.rec == Rec.IDLE && ui.mode != Mode.SCAN,
+                    enabled = camera.canSwitch && ui.rec == Rec.IDLE && !scanning,
                 )
                 IconAction(Glyph.SETTINGS, "Ajustes", { controller.openSheet(Sheet.SETTINGS) })
             }
@@ -325,122 +311,35 @@ private fun RecordButton(rec: Rec, onClick: () -> Unit) {
     }
 }
 
+/** Estado del escaneo que pidió la PC, y la salida desde el propio teléfono. */
 @Composable
-private fun ModeStrip(controller: AppController, ui: AppUi) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp)) {
-        for (mode in Mode.entries) {
-            val blocked = ui.rec != Rec.IDLE && (mode == Mode.SCAN) != (ui.mode == Mode.SCAN)
-            ModeTab(mode.label, selected = ui.mode == mode, enabled = !blocked) { controller.setMode(mode) }
+private fun ScanPanel(controller: AppController, ui: AppUi) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Escaneo 3D", style = Type.Label)
+            if (ui.scanReady) {
+                val scan by controller.scanner.state.collectAsStateWithLifecycle()
+                ScanReading(scan, controller::retryScan)
+            } else {
+                Text("Preparando la cámara…", style = Type.Small)
+            }
         }
+        Spacer(Modifier.width(10.dp))
+        TextAction("Salir", controller::leaveScan, enabled = ui.rec == Rec.IDLE)
     }
 }
 
 @Composable
-private fun ModeControls(controller: AppController, ui: AppUi, coreError: String?) {
-    val pad = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
-    when (ui.mode) {
-        Mode.LIVE -> Unit
-        Mode.SKELETON -> Column(pad) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ToggleChip("Manos", ui.hands, controller::setHands)
-                ToggleChip("Cuerpo", ui.pose, controller::setPose)
-                ToggleChip("Rostro", ui.face, controller::setFace)
-            }
-            Spacer(Modifier.size(6.dp))
-            val track by controller.vision.track.collectAsStateWithLifecycle()
-            val empty = track?.let(Skeleton::isEmpty) ?: true
-            Text(if (empty) "Sin detección en la imagen" else "Líneas y ángulos estimados por modelo, sobre el plano de la imagen", style = Type.Small)
-        }
-        Mode.INSPECT -> InspectPanel(controller, ui, pad)
-        Mode.TRACK -> Column(pad) {
-            val tracked by controller.core.tracked.collectAsStateWithLifecycle()
-            val t = tracked
-            val text = when {
-                coreError != null -> coreError
-                t == null -> "Arrastra una caja alrededor del objeto"
-                t.box == null -> "Objeto perdido. Arrastra otra caja para seguirlo"
-                t.speedPx == null -> "Siguiendo el objeto"
-                else -> "Velocidad en la imagen: ${t.speedPx.roundToInt()} px/s"
-            }
-            Text(text, style = Type.Body, color = if (coreError != null) Ink.Error else Ink.Text)
-        }
-        Mode.COUNT -> Row(pad, verticalAlignment = Alignment.CenterVertically) {
-            val blobs by controller.core.blobs.collectAsStateWithLifecycle()
-            var area by remember { mutableFloatStateOf(controller.core.minArea) }
-            Column(Modifier.weight(1f)) {
-                val count = blobs?.size
-                Text(
-                    coreError ?: if (count == null) "Contando…" else if (count == 1) "1 pieza" else "$count piezas",
-                    style = Type.Title, color = if (coreError != null) Ink.Error else Ink.Text,
-                )
-                Text(String.format(Locale.ROOT, "Área mínima %.2f %% de la imagen", area * 100), style = Type.Small)
-            }
-            Stepper("área mínima", { area = (area / 2).coerceAtLeast(0.0001f); controller.core.minArea = area }) {
-                area = (area * 2).coerceAtMost(0.2f); controller.core.minArea = area
-            }
-        }
-        Mode.EDGES -> Row(pad, verticalAlignment = Alignment.CenterVertically) {
-            var threshold by remember { mutableIntStateOf(controller.core.edgeThreshold) }
-            Column(Modifier.weight(1f)) {
-                Text(coreError ?: "Umbral $threshold", style = Type.Body, color = if (coreError != null) Ink.Error else Ink.Text)
-                Text("Más bajo muestra más bordes", style = Type.Small)
-            }
-            Stepper("umbral", { threshold = (threshold - 10).coerceAtLeast(5); controller.core.edgeThreshold = threshold }) {
-                threshold = (threshold + 10).coerceAtMost(255); controller.core.edgeThreshold = threshold
-            }
-        }
-        Mode.SCAN -> if (ui.scanReady) Column(pad) {
-            val scan by controller.scanner.state.collectAsStateWithLifecycle()
-            val state = when {
-                !scan.running -> scan.message ?: "Iniciando el escáner…"
-                !scan.tracking -> "Mueve el teléfono despacio para reconocer el lugar"
-                else -> String.format(Locale.ROOT, "%d puntos  recorrido %.1f m", scan.points, scan.pathLengthM)
-            }
-            Text(state, style = if (scan.tracking) Type.Mono else Type.Body)
-            if (!scan.running) TextAction("Reintentar", controller::retryScan)
-            else scan.message?.let { Text(it, style = Type.Small, color = Ink.Warn) }
-            if (scan.tracking) Text("Sin mover el teléfono, toca dos puntos para medir la distancia (estimada por ARCore)", style = Type.Small)
-        }
+private fun ScanReading(scan: ScanState, onRetry: () -> Unit) {
+    val state = when {
+        !scan.running -> scan.message ?: "Iniciando el escáner…"
+        !scan.tracking -> "Mueve el teléfono despacio para reconocer el lugar"
+        else -> String.format(Locale.ROOT, "%d puntos  recorrido %.1f m", scan.points, scan.pathLengthM)
     }
-}
-
-@Composable
-private fun Stepper(what: String, onLess: () -> Unit, onMore: () -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextAction("−", onLess, Modifier.semantics { contentDescription = "Bajar $what" })
-        TextAction("+", onMore, Modifier.semantics { contentDescription = "Subir $what" })
-    }
-}
-
-@Composable
-private fun InspectPanel(controller: AppController, ui: AppUi, modifier: Modifier) {
-    val found = ui.inspection
-    if (found == null) {
-        Text("Toca la imagen para ampliar esa zona y leer su texto", style = Type.Body, modifier = modifier)
-        return
-    }
-    Column(modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Recorte ampliado 2×", style = Type.Label, modifier = Modifier.weight(1f))
-            IconAction(Glyph.CLOSE, "Cerrar recorte", controller::closeInspection)
-        }
-        Spacer(Modifier.size(6.dp))
-        val image = remember(found.crop) { found.crop.asImageBitmap() }
-        Image(image, "Recorte de la zona tocada", Modifier.fillMaxWidth().heightIn(max = 190.dp).border(1.dp, Ink.Line))
-        Spacer(Modifier.size(8.dp))
-        val text = when {
-            found.error != null -> found.error
-            found.text == null -> "Leyendo…"
-            found.text.isEmpty() -> "No se encontró texto legible en esta zona"
-            else -> found.text
-        }
-        SelectionContainer {
-            Text(
-                text, style = Type.Body, color = if (found.error != null) Ink.Error else Ink.Text,
-                modifier = Modifier.heightIn(max = 110.dp).verticalScroll(rememberScrollState()),
-            )
-        }
-    }
+    Text(state, style = if (scan.tracking) Type.Mono else Type.Small)
+    if (!scan.running) TextAction("Reintentar", onRetry)
+    else scan.message?.let { Text(it, style = Type.Small, color = Ink.Warn) }
+    if (scan.tracking) Text("Sin mover el teléfono, toca dos puntos para medir la distancia (estimada por ARCore)", style = Type.Small)
 }
 
 @Composable
@@ -468,10 +367,10 @@ private fun LastCaptureCard(controller: AppController, id: String) {
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Grabación guardada", style = Type.Label)
+                Text("Grabación guardada en el teléfono", style = Type.Label)
                 Text(id, style = Type.Mono, color = Ink.Soft)
             }
-            TextAction("Mandar a la IA", { controller.sendToAi(id) }, primary = true)
+            TextAction("Mandar a la PC", { controller.sendToPc(id) }, primary = true)
             Spacer(Modifier.width(8.dp))
             IconAction(Glyph.CLOSE, "Cerrar aviso", controller::dismissLastCapture)
         }

@@ -1,15 +1,18 @@
 # cameraIA
 
-App nativa de Android (APK) que transmite y graba con el celular, más un panel en la PC.
-Después de grabar, el paquete se analiza y el resultado se dibuja sobre el video.
+El celular Android es la cámara: transmite, graba y mide sus sensores. La PC hace lo demás: esqueleto, gestos,
+rastreo, conteo, bordes, lectura de texto, 3D y análisis de las grabaciones con Claude.
 
-- `android/`: app en Kotlin (CameraX, MediaPipe, ARCore).
-- `rust/core/`: cálculo pesado, compilado a `libcameraia_core.so`.
-- `pc/`: servidor local en Node.js, panel y herramientas de análisis.
+- `android/`: app en Kotlin (CameraX, H.264 por hardware, ARCore).
+- `pc/`: servidor local en Node.js, panel con la visión (MediaPipe) y herramientas de análisis.
+- `rust/core/`: bordes, conteo y rastreo, compilados a WebAssembly para el panel.
 - `docs/ARQUITECTURA.md`: contrato común entre las partes.
 
-El APK se compila con GitHub Actions (`.github/workflows/apk.yml`).
+GitHub Actions (`.github/workflows/apk.yml`) compila el APK y el WebAssembly.
 
+Los modelos de MediaPipe no están en el repositorio. Descarga en `pc/models/` `hand_landmarker.task`,
+`pose_landmarker_lite.task` y `face_landmarker.task` desde
+<https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker#models> y las páginas de pose y rostro.
 ## Programa de PC (Windows)
 
 Necesita Node.js y Edge o Chrome. Dentro de `pc/`: `npm install` y `npm run app`. Eso crea `cameraIA.exe` en la raíz.

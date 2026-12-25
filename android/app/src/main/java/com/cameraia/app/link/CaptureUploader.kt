@@ -21,6 +21,8 @@ class CaptureUploader(
     private val client: OkHttpClient,
     private val base: HttpUrl,
     private val token: String,
+    /** True si el video en vivo va atrasado: comparten el wifi y la subida puede esperar. */
+    private val liveIsLate: () -> Boolean,
     private val publish: (UploadState) -> Unit,
 ) {
     @Volatile private var cancelled = false
@@ -47,7 +49,7 @@ class CaptureUploader(
                 val size = file.length()
                 val start = before
                 val step = send(id, file.name, "PUT") {
-                    FileBody(file, size) { sent -> publish(UploadState(id, start + sent, total, false, null)) }
+                    FileBody(file, size, ::giveWay) { sent -> publish(UploadState(id, start + sent, total, false, null)) }
                 }
                 if (step == UploadStep.ALREADY_COMPLETE) {
                     publish(UploadState(id, total, total, true, null))
@@ -112,8 +114,22 @@ class CaptureUploader(
         while (!cancelled && System.nanoTime() < end) Thread.sleep(100)
     }
 
+    /** Cede el paso al video en vivo. La espera tiene tope para que la subida siempre avance. */
+    private fun giveWay() {
+        var waited = 0L
+        while (!cancelled && waited < MAX_YIELD_MS && liveIsLate()) {
+            Thread.sleep(YIELD_STEP_MS)
+            waited += YIELD_STEP_MS
+        }
+    }
+
     /** Lee el archivo por partes: un video de gigabytes nunca está entero en memoria. */
-    private class FileBody(private val file: File, private val size: Long, private val progress: (Long) -> Unit) : RequestBody() {
+    private class FileBody(
+        private val file: File,
+        private val size: Long,
+        private val beforeChunk: () -> Unit,
+        private val progress: (Long) -> Unit,
+    ) : RequestBody() {
         override fun contentType(): MediaType = "application/octet-stream".toMediaType()
         override fun contentLength(): Long = size
         override fun writeTo(sink: BufferedSink) {
@@ -121,6 +137,7 @@ class CaptureUploader(
                 var sent = 0L
                 var shown = 0L
                 while (sent < size) {
+                    beforeChunk()
                     val read = source.read(sink.buffer, minOf(CHUNK, size - sent))
                     if (read == -1L) throw IOException("${file.name} cambió durante la subida")
                     sent += read
@@ -138,6 +155,8 @@ class CaptureUploader(
         const val MAX_ATTEMPTS = 6
         const val CHUNK = 64L * 1024
         const val PROGRESS_EVERY = 256L * 1024
+        const val YIELD_STEP_MS = 10L
+        const val MAX_YIELD_MS = 200L
     }
 }
 

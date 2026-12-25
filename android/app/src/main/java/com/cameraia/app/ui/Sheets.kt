@@ -74,7 +74,7 @@ fun PairSheet(controller: AppController, ui: AppUi) {
         }
         Column(Modifier.fillMaxWidth().background(Ink.Panel).padding(18.dp)) {
             when (state) {
-                LinkState.CONNECTED -> Text("La PC está conectada y recibe la vista en vivo.", style = Type.Body)
+                LinkState.CONNECTED -> Text("La PC está conectada y recibe el video en vivo.", style = Type.Body)
                 LinkState.CONNECTING -> Text("Conectando con la PC…", style = Type.Body)
                 else -> Text(
                     "En la PC, inicia el servidor y abre http://127.0.0.1:8080. Apunta la cámara al código QR del panel. " +
@@ -100,8 +100,8 @@ fun SettingsSheet(controller: AppController, ui: AppUi, onAskMic: () -> Unit, on
     FullSheet("Ajustes", { controller.openSheet(Sheet.NONE) }) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 8.dp)) {
             SettingRow(
-                "Gestos", "Mano abierta: foto. Puño durante 1 segundo: grabar o detener. Pellizco y mover la mano: zoom.",
-                ui.gestures, onChange = controller::setGestures,
+                "Mandar cada grabación a la PC", "Al terminar de grabar, si la PC está conectada. El teléfono conserva su copia.",
+                ui.autoUpload, onChange = controller::setAutoUpload,
             )
             Divider()
             SettingRow(
@@ -110,7 +110,7 @@ fun SettingsSheet(controller: AppController, ui: AppUi, onAskMic: () -> Unit, on
             )
             Divider()
             SettingRow(
-                "Video a 60 FPS", "Da más detalle al movimiento rápido, pero necesita más luz. Si la cámara no lo admite, usa 30.",
+                "Grabar a 60 FPS", "Da más detalle al movimiento rápido, pero necesita más luz y calienta el teléfono. El video en vivo sigue a 30.",
                 ui.prefer60, enabled = ui.rec == Rec.IDLE, onChange = controller::setPrefer60,
             )
             Divider()
@@ -118,7 +118,7 @@ fun SettingsSheet(controller: AppController, ui: AppUi, onAskMic: () -> Unit, on
             Text("Durante la grabación", style = Type.Label)
             Spacer(Modifier.size(4.dp))
             Text(
-                "Se registran los sensores de movimiento y las líneas del esqueleto que tengas activas en el modo Esqueleto.",
+                "Se registran los sensores de movimiento del teléfono junto al video. El esqueleto y el resto del análisis los hace la PC.",
                 style = Type.Small,
             )
             if (controller.micMissing) {
@@ -157,7 +157,7 @@ private fun QuestionEditor(field: TextFieldState, action: String, onSave: () -> 
 }
 
 @Composable
-fun LibrarySheet(controller: AppController) {
+fun LibrarySheet(controller: AppController, ui: AppUi) {
     val captures by controller.captures.collectAsStateWithLifecycle()
     val upload by controller.link.upload.collectAsStateWithLifecycle()
     var deleting by remember { mutableStateOf<LocalCapture?>(null) }
@@ -176,7 +176,7 @@ fun LibrarySheet(controller: AppController) {
 
     FullSheet("Grabaciones del teléfono", { controller.openSheet(Sheet.NONE) }) {
         if (captures.isEmpty()) {
-            Text("Todavía no hay grabaciones. Graba un video o un escaneo 3D y aparecerá aquí.", style = Type.Body, color = Ink.Soft, modifier = Modifier.padding(18.dp))
+            Text("Todavía no hay grabaciones. Graba un video y aparecerá aquí.", style = Type.Body, color = Ink.Soft, modifier = Modifier.padding(18.dp))
         }
         LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(captures, key = { it.id }) { capture ->
@@ -188,13 +188,17 @@ fun LibrarySheet(controller: AppController) {
                             Text(capture.id, style = Type.Mono)
                             Spacer(Modifier.size(4.dp))
                             Text(describe(capture), style = Type.Small)
+                            if (capture.meta != null) {
+                                val sent = capture.id in ui.sentIds
+                                Text(if (sent) "Recibida en la PC" else "Pendiente de mandar a la PC", style = Type.Small, color = if (sent) Ink.Accent else Ink.Warn)
+                            }
                             if (capture.question.isNotBlank()) {
                                 Spacer(Modifier.size(4.dp))
                                 Text("“${capture.question}”", style = Type.Body, maxLines = 3)
                             }
                             Spacer(Modifier.size(10.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                TextAction("Mandar a la IA", { controller.sendToAi(capture.id) }, primary = true, enabled = capture.meta != null && !sending)
+                                TextAction("Mandar a la PC", { controller.sendToPc(capture.id) }, primary = true, enabled = capture.meta != null && !sending)
                                 Spacer(Modifier.width(8.dp))
                                 TextAction("Pregunta", { editing = capture }, enabled = capture.meta != null && !sending)
                                 Spacer(Modifier.weight(1f))

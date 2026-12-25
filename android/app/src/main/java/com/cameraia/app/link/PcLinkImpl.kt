@@ -1,17 +1,18 @@
 package com.cameraia.app.link
 
 import android.content.Context
-import android.graphics.Bitmap
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
-import com.cameraia.app.contract.Frame
 import com.cameraia.app.contract.LinkState
+import com.cameraia.app.contract.PcCommand
 import com.cameraia.app.contract.PcLink
-import com.cameraia.app.contract.TrackData
+import com.cameraia.app.contract.PhoneStatus
+import com.cameraia.app.contract.ScanState
 import com.cameraia.app.contract.UploadState
-import com.cameraia.app.vision.TrackJson
 import java.io.File
 import java.net.Proxy
 import java.util.concurrent.ExecutorService
@@ -19,9 +20,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.max
-import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,18 +30,17 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
-import okio.Buffer
+import okio.ByteString.Companion.toByteString
 import org.json.JSONException
 import org.json.JSONObject
 
 class PcLinkImpl(context: Context) : PcLink {
-    private val prefs = context.applicationContext.getSharedPreferences("pc_link", Context.MODE_PRIVATE)
+    private val app = context.applicationContext
+    private val prefs = app.getSharedPreferences("pc_link", Context.MODE_PRIVATE)
     private val main = Handler(Looper.getMainLooper())
 
     /** Todo el estado de la conexión se toca solo desde este hilo. */
     private val net = Executors.newSingleThreadScheduledExecutor { Thread(it, "link") }
-    /** Comprime y serializa lo que va en vivo. */
-    private val live = Executors.newSingleThreadExecutor { Thread(it, "link-live") }
     private val uploads = Executors.newSingleThreadExecutor { Thread(it, "link-upload") }
 
     private val _state = MutableStateFlow(LinkState.DISCONNECTED)
@@ -52,7 +49,8 @@ class PcLinkImpl(context: Context) : PcLink {
     override val message: StateFlow<String?> = _message.asStateFlow()
     private val _upload = MutableStateFlow<UploadState?>(null)
     override val upload: StateFlow<UploadState?> = _upload.asStateFlow()
-    @Volatile override var onCommand: ((String) -> Unit)? = null
+    @Volatile override var onCommand: ((PcCommand) -> Unit)? = null
+    @Volatile override var onKeyframe: (() -> Unit)? = null
 
     /** Cliente y dirección de un emparejamiento. Cada uno tiene el suyo: la huella nunca se mezcla. */
     private class Pc(pairing: Pairing) {
@@ -64,6 +62,7 @@ class PcLinkImpl(context: Context) : PcLink {
         init {
             val pinned = PinnedCertificate(url.host, pairing.fingerprint)
             client = OkHttpClient.Builder()
+                .socketFactory(LiveSockets)
                 .sslSocketFactory(pinned.socketFactory(), pinned)
                 .hostnameVerifier(pinned)
                 .protocols(listOf(Protocol.HTTP_1_1))
@@ -87,19 +86,32 @@ class PcLinkImpl(context: Context) : PcLink {
 
     @Volatile private var pc: Pc? = null
     @Volatile private var socket: WebSocket? = null
+    @Volatile private var window = AckWindow(MAX_UNACKED)
     @Volatile private var uploader: CaptureUploader? = null
 
     // Hilo `net`.
     private var failures = 0
     private var retry: ScheduledFuture<*>? = null
-
-    private val previewBusy = AtomicBoolean(false)
-    private val trackBusy = AtomicBoolean(false)
-    @Volatile private var previewNs = Long.MIN_VALUE / 2
-    @Volatile private var trackNs = Long.MIN_VALUE / 2
+    private val wifi: WifiManager.WifiLock? = wifiLock()
 
     init {
         prefs.getString(KEY, null)?.let { Pairing.parse(it) }?.let { start(it) }
+    }
+
+    /** Con el ahorro de energía del wifi, el teléfono puede tardar más de 100 ms en oír las respuestas de la PC. */
+    private fun wifiLock(): WifiManager.WifiLock? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        val manager = app.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return null
+        return manager.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "cameraia:live").apply { setReferenceCounted(false) }
+    }
+
+    private fun holdWifi(on: Boolean) {
+        try {
+            if (on) wifi?.acquire() else if (wifi?.isHeld == true) wifi.release()
+        } catch (e: RuntimeException) {
+            // Es solo una mejora: sin ella el enlace funciona igual.
+            Log.w(TAG, "Modo de baja latencia del wifi", e)
+        }
     }
 
     // ---------- Conexión ----------
@@ -140,6 +152,7 @@ class PcLinkImpl(context: Context) : PcLink {
         socket = null
         pc?.close()
         pc = null
+        holdWifi(false)
     }
 
     private fun connect() {
@@ -149,12 +162,15 @@ class PcLinkImpl(context: Context) : PcLink {
             .url(target.url.newBuilder().addPathSegment("live").build())
             .header("Authorization", "Bearer ${target.token}")
             .build()
-        socket = target.client.newWebSocket(request, Listener())
+        val listener = Listener()
+        window = listener.window
+        socket = target.client.newWebSocket(request, listener)
     }
 
     /** [permanent]: reintentar no lo arregla, hace falta que el usuario empareje otra vez. */
     private fun lost(text: String, permanent: Boolean) {
         socket = null
+        holdWifi(false)
         if (permanent) {
             _message.value = text
             _state.value = LinkState.ERROR
@@ -169,6 +185,9 @@ class PcLinkImpl(context: Context) : PcLink {
     }
 
     private inner class Listener : WebSocketListener() {
+        /** Propia de cada conexión: una confirmación tardía de la anterior no cuenta en la nueva. */
+        val window = AckWindow(MAX_UNACKED)
+
         /** Ignora avisos tardíos de una conexión ya reemplazada. */
         private fun ifCurrent(webSocket: WebSocket, action: () -> Unit) = net.enqueue {
             if (socket === webSocket) action()
@@ -176,20 +195,35 @@ class PcLinkImpl(context: Context) : PcLink {
 
         override fun onOpen(webSocket: WebSocket, response: Response) = ifCurrent(webSocket) {
             failures = 0
-            val hello = JSONObject().put("type", "hello").put("schema", 1)
+            val hello = JSONObject().put("type", "hello").put("schema", 2)
                 .put("device", "${Build.MANUFACTURER} ${Build.MODEL}").put("android", Build.VERSION.RELEASE)
+                .put("app", appVersion())
             webSocket.send(hello.toString())
+            holdWifi(true)
             _message.value = null
             _state.value = LinkState.CONNECTED
+            onKeyframe?.invoke()
         }
 
-        override fun onMessage(webSocket: WebSocket, text: String) = ifCurrent(webSocket) {
-            val action = try {
-                JSONObject(text).takeIf { it.optString("type") == "command" }?.optString("action")
+        /** `ping`, `ack` y `keyframe` se atienden aquí mismo: pasar por otro hilo falsearía la medida del retraso. */
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            val message = try {
+                JSONObject(text)
             } catch (e: JSONException) {
-                null
+                return
             }
-            if (action != null && action in COMMANDS) main.post { onCommand?.invoke(action) }
+            when (message.optString("type")) {
+                "ping" -> webSocket.send(
+                    JSONObject().put("type", "pong").put("t", message.opt("t"))
+                        .put("phone_ns", SystemClock.elapsedRealtimeNanos()).toString(),
+                )
+                "ack" -> window.ack(message.optLong("t_ns"))
+                "keyframe" -> onKeyframe?.invoke()
+                "command" -> {
+                    val command = commandOf(message.optString("action"), message.opt("value")) ?: return
+                    ifCurrent(webSocket) { main.post { onCommand?.invoke(command) } }
+                }
+            }
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -213,60 +247,54 @@ class PcLinkImpl(context: Context) : PcLink {
         }
     }
 
+    private fun appVersion(): String = app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "?"
+
     // ---------- En vivo ----------
 
-    override fun sendPreview(frame: Frame) {
-        val target = liveSocket() ?: return
-        if (frame.tNs - previewNs in 0 until PREVIEW_EVERY_NS || target.queueSize() > MAX_QUEUE) return
-        if (!previewBusy.compareAndSet(false, true)) return
-        val copy = try {
-            shrink(frame.bitmap)
-        } catch (e: OutOfMemoryError) {
-            Log.w(TAG, "Sin memoria para la vista previa", e)
-            null
-        }
-        if (copy == null) {
-            previewBusy.set(false)
-            return
-        }
-        previewNs = frame.tNs
-        val tNs = frame.tNs
-        live.enqueue(orElse = { previewBusy.set(false) }) {
-            try {
-                val message = Buffer().writeLong(tNs)
-                copy.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, message.outputStream())
-                target.send(message.readByteString())
-            } finally {
-                copy.recycle()
-                previewBusy.set(false)
-            }
-        }
+    override fun hasRoom(): Boolean {
+        val target = liveSocket() ?: return false
+        return window.hasRoom() && target.queueSize() < MAX_QUEUE
     }
 
-    /** Siempre devuelve una copia propia: el original es de la cámara. */
-    private fun shrink(source: Bitmap): Bitmap? {
-        val scale = MAX_SIDE.toFloat() / max(source.width, source.height)
-        if (scale >= 1f) return source.copy(Bitmap.Config.ARGB_8888, false)
-        return Bitmap.createScaledBitmap(source, (source.width * scale).roundToInt(), (source.height * scale).roundToInt(), true)
+    override fun sendVideo(message: ByteArray, tNs: Long): Boolean {
+        val target = liveSocket() ?: return false
+        // Se apunta antes de mandar: la confirmación puede llegar enseguida.
+        window.sent(tNs)
+        return target.send(message.toByteString())
     }
 
-    override fun sendTrack(track: TrackData) {
-        val target = liveSocket() ?: return
-        if (track.tNs - trackNs in 0 until TRACK_EVERY_NS || target.queueSize() > MAX_QUEUE) return
-        if (!trackBusy.compareAndSet(false, true)) return
-        trackNs = track.tNs
-        live.enqueue(orElse = { trackBusy.set(false) }) {
-            try {
-                target.send(TrackJson.message(track))
-            } finally {
-                trackBusy.set(false)
-            }
-        }
+    override fun sendStatus(status: PhoneStatus) {
+        liveSocket()?.send(status.toJson().toString())
     }
 
-    override fun sendStatus(recording: Boolean, mode: String) {
-        liveSocket()?.send(JSONObject().put("type", "status").put("recording", recording).put("mode", mode).toString())
-    }
+    private fun PhoneStatus.toJson(): JSONObject = JSONObject()
+        .put("type", "status")
+        .put("mode", if (scanMode) "scan" else "camera")
+        .put("recording", recording)
+        .put("capture", capture ?: JSONObject.NULL)
+        .put("lens", lens)
+        .put("can_switch", canSwitch)
+        .put("has_torch", hasTorch)
+        .put("torch", torch)
+        .put("zoom", number(zoom))
+        .put("min_zoom", number(minZoom))
+        .put("max_zoom", number(maxZoom))
+        .put("codec", codec)
+        .put("width", width)
+        .put("height", height)
+        .put("fps", fps)
+        .put("error", error ?: JSONObject.NULL)
+        .put("scan", scan?.toJson() ?: JSONObject.NULL)
+
+    private fun ScanState.toJson(): JSONObject = JSONObject()
+        .put("ready", running)
+        .put("tracking", tracking)
+        .put("points", points)
+        .put("path_m", number(pathLengthM))
+        .put("message", message ?: JSONObject.NULL)
+
+    /** Dos decimales. JSON no admite infinitos ni NaN, y [JSONObject] falla con ellos. */
+    private fun number(value: Float): Double = if (value.isFinite()) Math.round(value * 100.0) / 100.0 else 0.0
 
     private fun liveSocket(): WebSocket? = if (_state.value == LinkState.CONNECTED) socket else null
 
@@ -289,7 +317,10 @@ class PcLinkImpl(context: Context) : PcLink {
                 _upload.value = UploadState(id, 0, 0, false, "Subida cancelada")
                 return@enqueue
             }
-            val current = CaptureUploader(target.uploadClient, target.url, target.token) { _upload.value = it }
+            val current = CaptureUploader(
+                target.uploadClient, target.url, target.token,
+                liveIsLate = { liveSocket() != null && window.isLate() },
+            ) { _upload.value = it }
             uploader = current
             current.upload(dir)
             uploader = null
@@ -298,21 +329,21 @@ class PcLinkImpl(context: Context) : PcLink {
 
     override fun close() {
         onCommand = null
+        onKeyframe = null
         net.enqueue {
             dropConnection()
             _state.value = LinkState.DISCONNECTED
         }
         net.shutdown()
-        live.shutdown()
         uploads.shutdown()
     }
 
-    /** Ejecuta en el hilo indicado; si el enlace ya se cerró, llama a [orElse]. */
-    private fun ExecutorService.enqueue(orElse: () -> Unit = {}, task: () -> Unit) {
+    /** Ejecuta en el hilo indicado; si el enlace ya se cerró, no hace nada. */
+    private fun ExecutorService.enqueue(task: () -> Unit) {
         try {
             execute(task)
         } catch (e: RejectedExecutionException) {
-            orElse()
+            Log.d(TAG, "El enlace ya se cerró")
         }
     }
 
@@ -320,13 +351,9 @@ class PcLinkImpl(context: Context) : PcLink {
         const val TAG = "PcLink"
         const val KEY = "pairing"
         const val REPLACED = 4000
-        const val MAX_SIDE = 960
-        const val JPEG_QUALITY = 70
-        /** 60 ms y no 66,7: con cámaras de 30 y 60 FPS deja pasar justo 15 por segundo. */
-        const val PREVIEW_EVERY_NS = 60_000_000L
-        const val TRACK_EVERY_NS = 45_000_000L
-        /** Unos tres cuadros en espera. Más que eso es retraso, no imagen en vivo. */
-        const val MAX_QUEUE = 300_000L
-        val COMMANDS = setOf("record_start", "record_stop", "snapshot")
+        /** Cuadros sin confirmar: a 30 FPS son unos 170 ms. */
+        const val MAX_UNACKED = 5
+        /** Límite aparte de las confirmaciones, para no llenar la memoria si la PC no las manda. */
+        const val MAX_QUEUE = 400_000L
     }
 }

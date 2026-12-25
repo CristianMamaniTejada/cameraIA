@@ -3,11 +3,9 @@ package com.cameraia.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,7 +14,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -82,44 +79,6 @@ fun TextAction(
             text, style = Type.Label,
             color = if (!enabled) Ink.Soft else if (primary) Ink.Bg else if (danger) Ink.Error else Ink.Text,
         )
-    }
-}
-
-/** Pestaña de la tira de modos. */
-@Composable
-fun ModeTab(text: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    Column(
-        Modifier
-            .heightIn(min = 48.dp)
-            .selectable(selected = selected, enabled = enabled, role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 14.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(text, style = Type.Label, maxLines = 1, color = if (!enabled) Ink.Soft.copy(alpha = 0.5f) else if (selected) Ink.Accent else Ink.Soft)
-        Spacer(Modifier.size(5.dp))
-        Box(Modifier.size(width = 18.dp, height = 2.dp).background(if (selected) Ink.Accent else Color.Transparent))
-    }
-}
-
-/** Interruptor compacto con texto. */
-@Composable
-fun RowScope.ToggleChip(text: String, on: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier
-            .weight(1f)
-            .heightIn(min = 48.dp)
-            .clip(Corner)
-            .background(if (on) Ink.Line else Ink.Panel)
-            .border(1.dp, if (on) Ink.Accent else Ink.Line, Corner)
-            .toggleable(value = on, role = Role.Switch, onValueChange = onChange)
-            .padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(if (on) Ink.Accent else Ink.Soft.copy(alpha = 0.4f)))
-        Spacer(Modifier.width(8.dp))
-        Text(text, style = Type.Label, color = if (on) Ink.Text else Ink.Soft, maxLines = 1)
     }
 }
 

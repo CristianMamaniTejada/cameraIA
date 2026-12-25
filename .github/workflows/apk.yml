@@ -9,16 +9,25 @@ concurrency:
   group: apk-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # Núcleo de cálculo de la PC: se prueba y se compila a WebAssembly.
   rust:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
-      - name: Pruebas de Rust
+      - name: Pruebas y WebAssembly
         shell: bash
         run: |
+          rustup target add wasm32-unknown-unknown
           cd rust/core
-          cargo test --release 2>&1 | tee /tmp/log || { set +e; grep -E "^(error|warning)|panicked|FAILED|-->" /tmp/log | head -60 | paste -sd'~' | sed 's/~/%0A/g; s/^/::error::/'; exit 1; }
+          { cargo test --release && cargo build --release --target wasm32-unknown-unknown; } 2>&1 | tee /tmp/log || { set +e; grep -E "^(error|warning)|panicked|FAILED|-->" /tmp/log | head -60 | paste -sd'~' | sed 's/~/%0A/g; s/^/::error::/'; exit 1; }
+          W=target/wasm32-unknown-unknown/release/cameraia_core.wasm
+          echo "::notice::WebAssembly $(stat -c %s $W) bytes, sha256 $(sha256sum $W | cut -c1-16)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cameraia-core-wasm
+          path: rust/core/target/wasm32-unknown-unknown/release/cameraia_core.wasm
+          if-no-files-found: error
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -36,41 +45,24 @@ jobs:
         with:
           path: ~/.android/debug.keystore
           key: debug-keystore-v1
-      - name: Compilar Rust para Android
-        shell: bash
-        run: |
-          rustup target add aarch64-linux-android
-          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang"
-          export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
-          cd rust/core
-          cargo build --release --target aarch64-linux-android 2>&1 | tee /tmp/log || { set +e; grep -E "^error|-->" /tmp/log | head -60 | paste -sd'~' | sed 's/~/%0A/g; s/^/::error::/'; exit 1; }
-          mkdir -p ../../android/app/src/main/jniLibs/arm64-v8a
-          cp target/aarch64-linux-android/release/libcameraia_core.so ../../android/app/src/main/jniLibs/arm64-v8a/
-      - name: Descargar modelos de MediaPipe
-        run: |
-          mkdir -p android/app/src/main/assets && cd android/app/src/main/assets
-          B=https://storage.googleapis.com/mediapipe-models
-          curl -fsSLO $B/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task
-          curl -fsSLO $B/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task
-          curl -fsSLO $B/face_landmarker/face_landmarker/float16/latest/face_landmarker.task
-          ls -l
       - name: Compilar APK
         shell: bash
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           cd android
-          gradle --no-daemon testDebugUnitTest assembleDebug 2>&1 | tee /tmp/log || { set +e; { grep -E "^e: |error:|Test.* FAILED|^ +(java|org|kotlin)\S*(Error|Exception|Failure)" /tmp/log | sed 's#file:///home/runner/work/cameraIA/cameraIA/android/app/src/##' | cut -c1-300 | head -60; sed -n '/What went wrong/,/^\* Try/p' /tmp/log | grep -v '^ *$' | cut -c1-300 | head -25; } | paste -sd'~' | sed 's/~/%0A/g; s/^/::error::/'; exit 1; }
+          gradle --no-daemon testDebugUnitTest assembleRelease 2>&1 | tee /tmp/log || { set +e; { grep -E "^e: |error:|Test.* FAILED|^ +(java|org|kotlin)\S*(Error|Exception|Failure)" /tmp/log | sed 's#file:///home/runner/work/cameraIA/cameraIA/android/app/src/##' | cut -c1-300 | head -60; sed -n '/What went wrong/,/^\* Try/p' /tmp/log | grep -v '^ *$' | cut -c1-300 | head -25; } | paste -sd'~' | sed 's/~/%0A/g; s/^/::error::/'; exit 1; }
       - name: Inspeccionar el APK
         shell: bash
         run: |
-          A=$(ls android/app/build/outputs/apk/debug/*.apk); T=$(ls -d $ANDROID_HOME/build-tools/3* | sort -V | tail -1)
-          for f in lib/arm64-v8a/libcameraia_core.so assets/hand_landmarker.task assets/pose_landmarker_lite.task assets/face_landmarker.task; do
-            unzip -l "$A" | grep -q "$f" || { echo "::error::Falta $f en el APK"; exit 1; }
-          done
-          N=$(unzip -p "$A" lib/arm64-v8a/libcameraia_core.so > /tmp/c.so; $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm -D --defined-only /tmp/c.so | grep -c Java_com_cameraia)
-          [ "$N" -eq 5 ] || { echo "::error::Se esperaban 5 funciones JNI y hay $N"; exit 1; }
-          echo "::notice::APK $(du -m "$A" | cut -f1) MB, $N funciones JNI, 3 modelos; $("$T/aapt2" dump badging "$A" | grep -E "^(package|minSdk|sdkVersion|targetSdk)" | tr '\n' ' '); firma $("$T/apksigner" verify --print-certs "$A" | grep -m1 SHA-256 | tail -c 65)"
+          A=$(ls android/app/build/outputs/apk/release/*.apk); T=$(ls -d $ANDROID_HOME/build-tools/3* | sort -V | tail -1)
+          # Actualizar conserva las grabaciones solo si la firma es la de siempre.
+          S=$("$T/apksigner" verify --print-certs "$A" | grep -m1 SHA-256 | grep -oE '[0-9a-f]{64}')
+          [[ "$S" == 21fcfa18* ]] || { echo "::error::La firma cambió: $S"; exit 1; }
+          B=$("$T/aapt2" dump badging "$A")
+          grep -q application-debuggable <<< "$B" && { echo "::error::El APK es depurable y va lento"; exit 1; }
+          echo "::notice::APK $(du -m "$A" | cut -f1) MB; $(grep -E "^(package|minSdk|sdkVersion|targetSdk)" <<< "$B" | tr '\n' ' '); firma ${S:0:16}"
       - uses: actions/upload-artifact@v4
         with:
           name: cameraIA-apk
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
