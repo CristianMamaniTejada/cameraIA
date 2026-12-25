@@ -31,6 +31,11 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-${{ hashFiles('android/**/*.kts') }}
           restore-keys: gradle-
+      # Misma firma en cada compilación: sin esto, actualizar obligaría a desinstalar y se perderían las grabaciones.
+      - uses: actions/cache@v5
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
       - name: Compilar Rust para Android
         shell: bash
         run: |
@@ -55,6 +60,16 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_21_X64"
           cd android
           gradle --no-daemon testDebugUnitTest assembleDebug 2>&1 | tee /tmp/log || { set +e; { grep -E "^e: |error:|Test.* FAILED|^ +(java|org|kotlin)\S*(Error|Exception|Failure)" /tmp/log | sed 's#file:///home/runner/work/cameraIA/cameraIA/android/app/src/##' | cut -c1-300 | head -60; sed -n '/What went wrong/,/^\* Try/p' /tmp/log | grep -v '^ *$' | cut -c1-300 | head -25; } | paste -sd'~' | sed 's/~/%0A/g; s/^/::error::/'; exit 1; }
+      - name: Inspeccionar el APK
+        shell: bash
+        run: |
+          A=$(ls android/app/build/outputs/apk/debug/*.apk); T=$(ls -d $ANDROID_HOME/build-tools/3* | sort -V | tail -1)
+          for f in lib/arm64-v8a/libcameraia_core.so assets/hand_landmarker.task assets/pose_landmarker_lite.task assets/face_landmarker.task; do
+            unzip -l "$A" | grep -q "$f" || { echo "::error::Falta $f en el APK"; exit 1; }
+          done
+          N=$(unzip -p "$A" lib/arm64-v8a/libcameraia_core.so > /tmp/c.so; $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm -D --defined-only /tmp/c.so | grep -c Java_com_cameraia)
+          [ "$N" -eq 5 ] || { echo "::error::Se esperaban 5 funciones JNI y hay $N"; exit 1; }
+          echo "::notice::APK $(du -m "$A" | cut -f1) MB, $N funciones JNI, 3 modelos; $("$T/aapt2" dump badging "$A" | grep -E "^(package|minSdk|sdkVersion|targetSdk)" | tr '\n' ' '); firma $("$T/apksigner" verify --print-certs "$A" | grep -m1 SHA-256 | tail -c 65)"
       - uses: actions/upload-artifact@v4
         with:
           name: cameraIA-apk

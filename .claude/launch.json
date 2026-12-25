@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "panel", "runtimeExecutable": "node", "runtimeArgs": ["pc/server/index.js"], "port": 8080, "url": "http://127.0.0.1:8080" }
+  ]
+}
