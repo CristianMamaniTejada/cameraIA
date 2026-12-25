@@ -18,7 +18,7 @@ jobs:
         shell: bash
         run: |
           cd rust/core
-          cargo test --release 2>&1 | tee /tmp/log || { grep -E "^error|panicked|FAILED|-->" /tmp/log | head -40 | sed 's/^/::error::/'; exit 1; }
+          cargo test --release 2>&1 | tee /tmp/log || { set +e; grep -E "^(error|warning)|panicked|FAILED|-->" /tmp/log | head -60 | paste -sd'~' | sed 's/~/%0A/g; s/^/::error::/'; exit 1; }
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -38,7 +38,7 @@ jobs:
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang"
           export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
           cd rust/core
-          cargo build --release --target aarch64-linux-android 2>&1 | tee /tmp/log || { grep -E "^error|-->" /tmp/log | head -40 | sed 's/^/::error::/'; exit 1; }
+          cargo build --release --target aarch64-linux-android 2>&1 | tee /tmp/log || { set +e; grep -E "^error|-->" /tmp/log | head -60 | paste -sd'~' | sed 's/~/%0A/g; s/^/::error::/'; exit 1; }
           mkdir -p ../../android/app/src/main/jniLibs/arm64-v8a
           cp target/aarch64-linux-android/release/libcameraia_core.so ../../android/app/src/main/jniLibs/arm64-v8a/
       - name: Descargar modelos de MediaPipe
@@ -54,7 +54,7 @@ jobs:
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           cd android
-          gradle --no-daemon testDebugUnitTest assembleDebug 2>&1 | tee /tmp/log || { set +e; { grep -E "^e: |error:" /tmp/log | head -8; sed -n '/What went wrong/,/^\* Try/p' /tmp/log | grep -v '^ *$' | cut -c1-400 | head -60 | paste -sd'~' | sed 's/~/%0A/g'; } | sed 's/^/::error::/'; exit 1; }
+          gradle --no-daemon testDebugUnitTest assembleDebug 2>&1 | tee /tmp/log || { set +e; { grep -E "^e: |error:|Test.* FAILED|^ +(java|org|kotlin)\S*(Error|Exception|Failure)" /tmp/log | sed 's#file:///home/runner/work/cameraIA/cameraIA/android/app/src/##' | cut -c1-300 | head -60; sed -n '/What went wrong/,/^\* Try/p' /tmp/log | grep -v '^ *$' | cut -c1-300 | head -25; } | paste -sd'~' | sed 's/~/%0A/g; s/^/::error::/'; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: cameraIA-apk
