@@ -104,6 +104,21 @@ export function drawRuler(ctx, { a, b }, text, color, box) {
   tag(ctx, text, (x0 + x1) / 2 + nx * away, (y0 + y1) / 2 + ny * away, color, 1, true);
 }
 
+/** Línea de cruce, con borde oscuro para que se lea sobre cualquier fondo. */
+export function drawLine(ctx, { a, b }, color, box) {
+  ctx.beginPath();
+  ctx.moveTo(box.x + a.x * box.w, box.y + a.y * box.h);
+  ctx.lineTo(box.x + b.x * box.w, box.y + b.y * box.h);
+  ctx.lineCap = 'round';
+  for (const [style, width, opacity] of [[COLORS.bg, 6, 0.5], [color, 3, 1]]) {
+    ctx.globalAlpha = opacity;
+    ctx.strokeStyle = style;
+    ctx.lineWidth = width;
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
 /** Anillo sobre un punto, con texto opcional al lado. */
 export function drawSpot(ctx, { x, y }, text, box) {
   const [cx, cy] = [box.x + x * box.w, box.y + y * box.h];
@@ -141,7 +156,7 @@ export function drawObject(ctx, { pts: [a, b], alpha }, name, color, box) {
 }
 
 /** Curva suave por la trayectoria, que se afina y se apaga hacia lo más viejo. */
-function drawTrail(ctx, trail, box) {
+export function drawTrail(ctx, trail, box) {
   const p = trail.map(({ x, y }) => [box.x + x * box.w, box.y + y * box.h]);
   const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
   ctx.strokeStyle = COLORS.second;

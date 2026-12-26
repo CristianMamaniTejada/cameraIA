@@ -1,5 +1,6 @@
 // Módulo de visión del panel: detecta, dibuja encima del video y ofrece las herramientas. Contrato en docs/ARQUITECTURA.md.
 import { el } from '../util.js';
+import { createAirDraw } from './air-draw.js';
 import { createCompute } from './compute.js';
 import { createDetector } from './detector.js';
 import { createMeasure, createReps, createSpot, createWatch, readings } from './extra-tools.js';
@@ -13,7 +14,7 @@ import { createTrackLog } from './track-log.js';
 const TOOLS = {
   inspect: 'Inspector', track: 'Rastrear', count: 'Contar piezas', edges: 'Bordes',
   measure: 'Medir', color: 'Color', motion: 'Movimiento', reps: 'Repeticiones',
-  objects: 'Objetos',
+  objects: 'Objetos', board: 'Pizarra',
 };
 const FROM_PIXELS = ['track', 'count', 'edges', 'color', 'motion']; // las que calcula `compute`
 const GESTURES = { none: 'ninguno', pinch: 'pellizco', open_hand: 'mano abierta', fist: 'puño' };
@@ -109,7 +110,8 @@ export function createVision({ mount, snapshot = async () => null }) {
   const objects = createObjects({ onChange: () => show() });
   const sure = slider('sure', { min: 0.25, max: 0.9, step: 0.05, value: 0.45 }, (v) => `${Math.round(v * 100)} %`, (v) => { objects.minScore = v; });
   objects.node.firstChild.after(setting('Seguridad mínima', sure));
-  const extra = { measure, color: spot, reps }; // las que dibujan por su cuenta
+  const board = createAirDraw({ onChange: () => vision.onRepaint() });
+  const extra = { measure, color: spot, reps, objects, board }; // las que dibujan por su cuenta
   const tracked = readings(['Estado', 'Velocidad', 'Confianza']);
   const release = el('button', { class: 'button quiet', type: 'button', text: 'Soltar', onclick: () => compute.release() });
   const count = readings(['Piezas']);
@@ -126,6 +128,7 @@ export function createVision({ mount, snapshot = async () => null }) {
     motion: watch.node,
     reps: reps.node,
     objects: objects.node,
+    board: board.node,
   };
   const problem = el('p', { class: 'note', role: 'status', hidden: true });
   const tools = el('section', { class: 'panel', 'aria-labelledby': 'vision-tools' },
@@ -151,9 +154,10 @@ export function createVision({ mount, snapshot = async () => null }) {
     if (parts.hand) {
       const g = classifier.update(track.hands, track.width / track.height);
       gesture = g.gesture ?? g;
-      vision.onGesture(g);
+      if (tool !== 'board') vision.onGesture(g); // la Pizarra usa los mismos gestos que la foto y el zoom
     }
     if (tool === 'reps') reps.update(track);
+    if (tool === 'board') board.update(track);
     show(); // se dibuja con el cuadro siguiente: pintar también ahora le quita tarjeta gráfica a la detección
   }
 
@@ -185,8 +189,7 @@ export function createVision({ mount, snapshot = async () => null }) {
     }
     if (boxes) drawBlobs(ctx, pieces.at(tNs, now), box);
     if (target) drawTarget(ctx, target, box, tNs);
-    extra[tool]?.draw(ctx, box);
-    if (tool === 'objects') objects.draw(ctx, box, tNs, now);
+    extra[tool]?.draw(ctx, box, tNs);
     if (drag) drawArea(ctx, boxFrom(drag.from, drag.to), box);
     if (tool === 'inspect' && inspector.area) drawArea(ctx, inspector.area, box);
     ctx.restore();
@@ -222,7 +225,9 @@ export function createVision({ mount, snapshot = async () => null }) {
     inspector.clear();
     compute.select(FROM_PIXELS.includes(value) ? value : null);
     objects.select(value === 'objects');
-    if (value === 'reps' && !parts.pose) skeleton.querySelectorAll('input')[1].click(); // cuenta con el cuerpo: hay que detectarlo
+    const needs = { reps: 'pose', board: 'hand' }[value]; // sin detectar esa parte, la herramienta no tendría qué mirar
+    if (needs && !parts[needs]) skeleton.querySelectorAll('input')[PARTS.findIndex(([key]) => key === needs)].click();
+    if (value === 'board') calm();
     show();
     vision.onRepaint();
   }
@@ -278,6 +283,7 @@ export function createVision({ mount, snapshot = async () => null }) {
     measure.clear(); // otro celular u otra toma: la escala ya no vale
     reps.clear();
     objects.clear();
+    board.clear();
     calm();
     latest = null;
     drag = null;

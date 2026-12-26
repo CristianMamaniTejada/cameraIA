@@ -33,7 +33,7 @@
           <a class="button primary" href="#/conexion">Mostrar código QR</a>
         </div>
       </div>
-      <div class="live-side">
+      <div class="live-rest"><div class="live-side">
         <section class="panel live-camera" aria-labelledby="camera-title">
           <h2 class="panel-head" id="camera-title">Cámara del celular <span class="note" id="live-mode"></span></h2>
           <div class="controls">
@@ -48,6 +48,18 @@
             <input type="range" id="cmd-zoom" min="1" max="10" step="0.05" value="1" disabled>
             <output class="mono" id="zoom-value" for="cmd-zoom"></output>
           </div>
+          <div class="zoom">
+            <label for="see-sharpen">Nitidez</label>
+            <input type="range" id="see-sharpen" min="0" max="1" step="0.05" value="0" aria-describedby="see-note">
+            <output class="mono" id="sharpen-value" for="see-sharpen"></output>
+          </div>
+          <div class="zoom">
+            <label for="see-light">Luz</label>
+            <input type="range" id="see-light" min="0" max="1" step="0.05" value="0" aria-describedby="see-note">
+            <output class="mono" id="light-value" for="see-light"></output>
+          </div>
+          <p class="note hint" id="see-note">Nitidez y Luz solo cambian lo que ves aquí, no la grabación.</p>
+          <p class="note" id="see-error" role="status" hidden></p>
           <label class="check"><input type="checkbox" id="gestures" aria-describedby="gestures-note"> Controlar con gestos</label>
           <p class="note hint" id="gestures-note">Mano abierta: foto. Puño durante 1 segundo: grabar o detener. Pellizco y subir o bajar la mano: zoom.</p>
           <div class="scan" id="scan" hidden>
@@ -85,7 +97,7 @@
             <p class="note">Promedio de los píxeles, de 0 a 255, cinco veces por segundo.</p>
           </section>
         </div>
-      </div>
+      </div></div>
     </section>
 
     <section id="view-grabaciones" class="library" hidden aria-labelledby="lib-title">

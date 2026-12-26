@@ -1,6 +1,7 @@
 // Vista en vivo: pinta los cuadros del celular a ritmo parejo, los reparte a la visión, manda las órdenes y mide el retraso real.
 import { drawChart } from './chart.js';
 import { createDecoder, readFrame } from './decoder.js';
+import { createEnhancer } from './enhance.js';
 import { createGestures } from './gestures.js';
 import { createPacer } from './pacer.js';
 import { $, contain, el, fitCanvas, getJson, isNum, send, sendRaw, toast } from './util.js';
@@ -56,6 +57,8 @@ export function createLive({ sendKeyframe }) {
   const tracks = new Map(); // esqueletos de grabaciones que el celular todavía no terminó de subir
 
   const decoder = createDecoder({ onImage, needKey: sendKeyframe, onFail: (text) => toast(text, 'error') });
+  const enhancer = createEnhancer();
+  const look = { sharpen: 0, light: 0 };
   const pacer = createPacer({ drop: (frame) => frame.image.close() });
 
   // ---------- Visión ----------
@@ -172,7 +175,10 @@ export function createLive({ sendKeyframe }) {
     box = null;
     if (!shown || w === 0) return;
     box = contain(w, h, ...upright(shown));
-    drawUpright(ctx, shown, box.x, box.y, box.w, box.h);
+    const ratio = canvas.width / w;
+    const [across, down] = shown.turns % 2 ? [box.h, box.w] : [box.w, box.h];
+    const better = enhancer.apply(shown.image, across * ratio, down * ratio, look);
+    drawUpright(ctx, better ? { image: better, turns: shown.turns } : shown, box.x, box.y, box.w, box.h);
     vision?.draw(ctx, box, shown.tNs);
     if (shown.painted) return;
     shown.painted = true;
@@ -228,6 +234,7 @@ export function createLive({ sendKeyframe }) {
     $('m-rate').textContent = span > 0 ? `${(bytes * 8 / span / 1000).toFixed(1)} Mbit/s` : NONE;
     const stats = flowing ? vision?.stats() : null;
     $('m-vision').textContent = stats ? `${ms(stats.ms)} · ${stats.fps.toFixed(1)} por segundo · ${stats.delegate}` : NONE;
+    showLook();
     $('m-clock').textContent = clock ? `±${(clock.rtt_ms / 2).toFixed(1)} ms` : NONE;
     $('m-luma').textContent = flowing && luma.length ? luma.at(-1)[1].toFixed(1) : NONE;
     drawChart($('luma-chart'), luma, {
@@ -288,6 +295,26 @@ export function createLive({ sendKeyframe }) {
     localStorage.setItem('gestos', e.target.checked ? 'si' : 'no');
     gestures.reset();
   });
+
+  for (const key of Object.keys(look)) {
+    const input = $(`see-${key}`);
+    const update = () => {
+      look[key] = Number(input.value);
+      $(`${key}-value`).textContent = look[key] ? `${Math.round(look[key] * 100)} %` : 'no';
+      schedule();
+    };
+    input.value = localStorage.getItem(`imagen.${key}`) ?? 0;
+    input.addEventListener('input', () => {
+      localStorage.setItem(`imagen.${key}`, input.value);
+      update();
+    });
+    update();
+  }
+  function showLook() {
+    const text = enhancer.error && (look.sharpen || look.light) ? enhancer.error : '';
+    if ($('see-error').textContent !== text) $('see-error').textContent = text;
+    $('see-error').hidden = text === '';
+  }
 
   function controls() {
     const recording = status.recording === true;

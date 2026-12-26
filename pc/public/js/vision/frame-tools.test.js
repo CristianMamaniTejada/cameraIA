@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { objectName, tally } from './labels.js';
+import { sidesOf } from './objects.js';
 import {
   averageColor, colorName, createAlarm, createMovement, createRepCounter, EXERCISES, formatCm, lineLength, toHex, toHsl,
 } from './frame-tools.js';
@@ -124,4 +125,10 @@ test('objetos: nombres en español y cuántos hay de cada uno', () => {
   assert.equal(objectName('algo nuevo'), 'algo nuevo');
   assert.deepEqual(tally(['book', 'chair', 'chair', 'bed'].map((label) => ({ label }))), [['silla', 2], ['cama', 1], ['libro', 1]]);
   assert.deepEqual(tally([]), []);
+});
+
+test('la línea de cruce dice hacia qué lado de la pantalla va cada sentido', () => {
+  assert.deepEqual(sidesOf({ a: { x: 0.5, y: 0.9 }, b: { x: 0.5, y: 0.1 } }, 1.78), ['la derecha', 'la izquierda']);
+  assert.deepEqual(sidesOf({ a: { x: 0.5, y: 0.1 }, b: { x: 0.5, y: 0.9 } }, 1.78), ['la izquierda', 'la derecha']);
+  assert.deepEqual(sidesOf({ a: { x: 0.1, y: 0.5 }, b: { x: 0.9, y: 0.5 } }, 1.78), ['abajo', 'arriba']);
 });

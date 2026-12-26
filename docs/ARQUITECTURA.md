@@ -20,7 +20,7 @@ Mundo: metros, eje Y hacia arriba, mano derecha (convención de ARCore). Cuatern
 
 ## Reparto entre celular y PC
 El celular es solo la cámara: captura, comprime, graba, mide sus sensores y envía. No ejecuta modelos ni dibuja análisis.
-La PC hace todo lo demás: esqueleto, gestos, rastreo, conteo, bordes, medidas, color, movimiento, repeticiones, objetos, inspector con lectura de texto, 3D, métricas y Claude.
+La PC hace todo lo demás: esqueleto, gestos, rastreo, conteo, bordes, medidas, color, movimiento, repeticiones, objetos, pizarra, inspector con lectura de texto, 3D, métricas y Claude.
 Excepción: el escaneo 3D usa ARCore, que solo existe en el celular. Se ordena desde la PC y el celular solo muestra su vista.
 
 ## Enlace celular a PC
@@ -64,7 +64,7 @@ API del panel: `POST /api/command {action,value?}`, `PUT /api/captures/<id>/trac
 El celular sube solo cada grabación al terminar si la PC está conectada, y conserva su copia.
 
 ## Módulo de visión de la PC (`pc/public/js/vision/index.js`)
-`live.js` recibe, decodifica y pinta el video; el módulo de visión detecta y dibuja encima. `pacer.js` retiene cada cuadro unos milisegundos para mostrarlos con la misma separación con que se capturaron; la visión los recibe antes, apenas se decodifican.
+`live.js` recibe, decodifica y pinta el video; el módulo de visión detecta y dibuja encima. `pacer.js` retiene cada cuadro unos milisegundos para mostrarlos con la misma separación con que se capturaron; la visión los recibe antes, apenas se decodifican. `enhance.js` aplica nitidez y luz solo a lo que se ve: ni la visión ni la grabación cambian. Las partes adaptadas de proyectos abiertos (FidelityFX CAS, ByteTrack, perfect-freehand y fingerpose, todos MIT) llevan su aviso en la cabecera del archivo.
 El esqueleto se suaviza solo al dibujarlo (`vision/motion.js`): gestos, medidas y `track.jsonl` usan la detección original.
 ```js
 const vision = createVision({ mount, snapshot });   // mount: elemento vacío para sus controles; snapshot(): promesa con el cuadro mostrado, entero y vertical, o null
