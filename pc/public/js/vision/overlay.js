@@ -9,7 +9,7 @@ const SAME_ANGLE = 1.5; // grados: por debajo de esto el número no cambia, para
 const AHEAD_NS = 80e6;
 
 /** Etiqueta con su borde izquierdo en `x`, o centrada en `x` si `centered`. */
-function tag(ctx, text, x, y, color, alpha = 1, centered = false) {
+export function tag(ctx, text, x, y, color, alpha = 1, centered = false) {
   ctx.font = `600 12px ${MONO}`;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
@@ -82,8 +82,45 @@ export function drawSkeleton(ctx, parts, box, withAngles) {
   }
 }
 
-export function drawEdges(ctx, edges, box) {
-  ctx.drawImage(edges, box.x, box.y, box.w, box.h);
+/** Línea con topes en las puntas y su medida al lado del centro. */
+export function drawRuler(ctx, { a, b }, text, color, box) {
+  const [x0, y0, x1, y1] = [box.x + a.x * box.w, box.y + a.y * box.h, box.x + b.x * box.w, box.y + b.y * box.h];
+  const length = Math.hypot(x1 - x0, y1 - y0) || 1;
+  const [nx, ny] = [(-(y1 - y0) / length) * 7, ((x1 - x0) / length) * 7];
+  const path = new Path2D();
+  for (const [p, q] of [[[x0, y0], [x1, y1]], [[x0 - nx, y0 - ny], [x0 + nx, y0 + ny]], [[x1 - nx, y1 - ny], [x1 + nx, y1 + ny]]]) {
+    path.moveTo(...p);
+    path.lineTo(...q);
+  }
+  ctx.lineCap = 'round';
+  for (const [style, width, opacity] of [[COLORS.bg, 5, 0.5], [color, 2.5, 1]]) {
+    ctx.globalAlpha = opacity;
+    ctx.strokeStyle = style;
+    ctx.lineWidth = width;
+    ctx.stroke(path);
+  }
+  const side = ny > 0 ? -1 : 1; // la etiqueta va por encima de la línea
+  const away = side * (2.4 + (Math.abs(nx) / 7) * (text.length * 0.55)); // más lejos si la línea es vertical, para no taparla
+  tag(ctx, text, (x0 + x1) / 2 + nx * away, (y0 + y1) / 2 + ny * away, color, 1, true);
+}
+
+/** Anillo sobre un punto, con texto opcional al lado. */
+export function drawSpot(ctx, { x, y }, text, box) {
+  const [cx, cy] = [box.x + x * box.w, box.y + y * box.h];
+  ctx.beginPath();
+  ctx.arc(cx, cy, 9, 0, 2 * Math.PI);
+  for (const [style, width, opacity] of [[COLORS.bg, 5, 0.5], [COLORS.text, 2, 1]]) {
+    ctx.globalAlpha = opacity;
+    ctx.strokeStyle = style;
+    ctx.lineWidth = width;
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  if (text) tag(ctx, text, cx + 16, cy, COLORS.text);
+}
+
+export function drawLayer(ctx, layer, box) {
+  ctx.drawImage(layer, box.x, box.y, box.w, box.h);
 }
 
 /** Piezas contadas: partes cuyos dos puntos son las esquinas de su caja. */

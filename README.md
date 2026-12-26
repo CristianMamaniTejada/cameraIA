@@ -1,7 +1,7 @@
 # cameraIA
 
 El celular Android es la cámara: transmite, graba y mide sus sensores. La PC hace lo demás: esqueleto, gestos,
-rastreo, conteo, bordes, lectura de texto, 3D y análisis de las grabaciones con Claude.
+rastreo, conteo, bordes, medidas, color, movimiento, repeticiones, lectura de texto, 3D y análisis de las grabaciones con Claude.
 
 - `android/`: app en Kotlin (CameraX, H.264 por hardware, ARCore).
 - `pc/`: servidor local en Node.js, panel con la visión (MediaPipe) y herramientas de análisis.

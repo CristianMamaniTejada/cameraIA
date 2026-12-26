@@ -1,14 +1,14 @@
-// Herramientas con el núcleo de Rust: rastrear una caja, contar piezas y marcar bordes.
+// Herramientas que leen los píxeles del cuadro: rastrear, contar y bordes (núcleo de Rust), color y movimiento.
 import { trailSpeed } from './math.js';
 import { openWorker } from './worker-link.js';
 
-const EVERY = { track: 0, count: 66, edges: 33 }; // ms entre cálculos
+const EVERY = { track: 0, count: 66, edges: 33, color: 66, motion: 66 }; // ms entre cálculos
 const TRAIL_NS = 4e9;
 const GIVE_UP_NS = 3e9;
 const MIN_BOX = 0.03;
 
 export function createCompute({ onChange }) {
-  const options = { minArea: 0.001, threshold: 60 };
+  const options = { minArea: 0.001, threshold: 60, change: 18, point: { x: 0.5, y: 0.5 } };
   let link = null;
   let state = 'off'; // off | loading | ready | failed
   let error = '';
@@ -20,14 +20,16 @@ export function createCompute({ onChange }) {
   let wanted = null; // caja elegida, para el próximo turno libre
   let boxes = null;
   let boxesNs = 0; // cuadro del que salieron
-  let edges = null;
+  let layer = null; // imagen que se dibuja encima: bordes o zonas con movimiento
+  let color = null;
+  let movement = null;
   let target = null; // { box, confidence, trail, seenNs, speed, lost }
   let note = '';
 
   function clear() {
     epoch += 1;
-    edges?.close();
-    [boxes, edges, target, wanted, note] = [null, null, null, null, ''];
+    layer?.close();
+    [boxes, layer, color, movement, target, wanted, note] = [null, null, null, null, null, null, ''];
   }
 
   async function load() {
@@ -47,10 +49,12 @@ export function createCompute({ onChange }) {
 
   function took(result, tNs) {
     if (result.boxes) [boxes, boxesNs] = [result.boxes, tNs];
-    if (result.edges) {
-      edges?.close();
-      edges = result.edges;
+    if (result.layer) {
+      layer?.close();
+      layer = result.layer;
     }
+    if (result.color) color = result.color;
+    if (result.movement) movement = result.movement;
     if (tool !== 'track' || !target) return;
     const { box } = result;
     if (box) {
@@ -74,7 +78,7 @@ export function createCompute({ onChange }) {
     const mine = epoch;
     try {
       const result = await link.ask(message, transfer);
-      if (mine !== epoch) result.edges?.close();
+      if (mine !== epoch) result.layer?.close();
       else if (message.target) {
         target = result.started ? { box: message.target, confidence: null, trail: [], seenNs: null, speed: null, lost: false } : null;
         note = result.started ? '' : 'Ahí no hay nada que seguir. Marca una zona con más detalle.';
@@ -137,8 +141,8 @@ export function createCompute({ onChange }) {
       }
       startedAt = performance.now();
       size = { width: bitmap.width, height: bitmap.height };
-      run({ type: 'run', tool, options: { ...options, following: target !== null }, bitmap }, [bitmap], tNs);
+      run({ type: 'run', tool, options: { ...options, following: target !== null, fresh: movement === null }, bitmap }, [bitmap], tNs);
     },
-    get view() { return { tool, state, error, note, boxes, boxesNs, edges, target, size }; },
+    get view() { return { tool, state, error, note, boxes, boxesNs, layer, color, movement, target }; },
   };
 }
