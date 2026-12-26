@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { angle, boxFrom, createGestureClassifier, createHistory, inspectorArea, trailSpeed } from './math.js';
+import { angle, blend, boxFrom, createGestureClassifier, inspectorArea, predict, trailSpeed } from './math.js';
+import { createMotion } from './motion.js';
 import { createTrackLog, trackLine } from './track-log.js';
 
 const ASPECT = 9 / 16;
@@ -80,27 +81,81 @@ test('ángulos', () => {
 const MS = 1e6;
 const row = (ms, x) => ({ t_ns: ms * MS, hands: [{ side: 'left', score: 1, pts: Array.from({ length: 21 }, (_, i) => [x + i * 0.001, 0.5, 0]) }], pose: null, face: null });
 
+const x0 = (track) => track.hands[0].pts[0][0];
+
 test('la predicción adelanta un movimiento sostenido, con tope, y no toca lo guardado', () => {
-  const h = createHistory();
   const rows = [row(0, 0.30), row(40, 0.32), row(80, 0.34)];
-  rows.forEach((r) => h.add(r));
-  assert.equal(h.at(80 * MS), rows[2]);
-  assert.equal(h.at(41 * MS), rows[1]);
-  assert.ok(Math.abs(h.at(120 * MS).hands[0].pts[0][0] - 0.36) < 1e-6);
-  assert.ok(Math.abs(h.at(400 * MS).hands[0].pts[0][0] - 0.40) < 1e-6, 'como mucho 120 ms');
-  assert.equal(rows[2].hands[0].pts[0][0], 0.34);
-  assert.equal(h.at(700 * MS), null);
+  assert.equal(predict(rows, 80 * MS), rows[2]);
+  assert.equal(predict(rows, 41 * MS), rows[1]);
+  assert.ok(Math.abs(x0(predict(rows, 120 * MS)) - 0.36) < 1e-6);
+  assert.ok(Math.abs(x0(predict(rows, 400 * MS)) - 0.40) < 1e-6, 'como mucho 120 ms');
+  assert.equal(x0(rows[2]), 0.34);
+  assert.equal(predict(rows, 700 * MS), null);
+  assert.equal(predict([], 0), null);
 });
 
 test('con temblor o sin historia no se adelanta nada', () => {
-  const h = createHistory();
-  h.add(row(0, 0.30));
-  assert.equal(h.at(30 * MS).hands[0].pts[0][0], 0.30);
-  h.add(row(40, 0.32));
-  h.add(row(80, 0.30));
-  assert.equal(h.at(110 * MS).hands[0].pts[0][0], 0.30);
-  h.add(row(10, 0.5)); // reloj de otro celular
-  assert.equal(h.at(10 * MS).hands[0].pts[0][0], 0.5);
+  assert.equal(x0(predict([row(0, 0.30)], 30 * MS)), 0.30);
+  assert.equal(x0(predict([row(0, 0.30), row(40, 0.32), row(80, 0.30)], 110 * MS)), 0.30);
+});
+
+test('entre dos detecciones de una grabación el esqueleto avanza de a poco', () => {
+  assert.ok(Math.abs(x0(blend(row(0, 0.30), row(40, 0.34), 0.25)) - 0.31) < 1e-9);
+  assert.ok(Math.abs(x0(blend(row(0, 0.30), row(40, 0.34), 0.75)) - 0.33) < 1e-9);
+  const alone = blend(row(0, 0.30), { ...row(40, 0), hands: [] }, 0.25);
+  assert.equal(x0(alone), 0.30);
+  assert.equal(blend(row(0, 0.30), { ...row(40, 0), hands: [] }, 0.75).hands.length, 0);
+});
+
+/** Pinta a 30 cuadros por segundo con detecciones cada 50 ms y devuelve la muñeca de cada cuadro. */
+function play(motion, where, until = 1000) {
+  const seen = [];
+  let next = 0;
+  for (let ms = 0; ms < until; ms += 100 / 3) {
+    for (; next <= ms; next += 50) motion.add(row(next + 1, where(next)));
+    seen.push(motion.at(ms * MS, ms + 5000)[0]?.pts[0][0]);
+  }
+  return seen;
+}
+
+test('el temblor se calma y el movimiento no se queda atrás', () => {
+  const shaky = play(createMotion(), (ms) => 0.5 + (ms % 100 ? 0.002 : -0.002)).slice(10);
+  assert.ok(Math.max(...shaky) - Math.min(...shaky) < 0.0024, 'menos de 60 % del temblor original');
+  const moving = play(createMotion(), (ms) => 0.2 + ms * 0.0005);
+  moving.slice(10).forEach((x, i) => assert.ok(Math.abs(x - (0.2 + (i + 10) * (100 / 3) * 0.0005)) < 0.012));
+});
+
+test('una corrección se reparte entre cuadros en vez de saltar', () => {
+  const seen = play(createMotion(), (ms) => (ms < 500 ? 0.5 : 0.53));
+  const steps = seen.slice(3).map((x, i) => Math.abs(x - seen[i + 2]));
+  assert.ok(Math.max(...steps) < 0.8 * 0.03, 'ningún cuadro se lleva la corrección entera');
+  assert.ok(Math.abs(seen.at(-1) - 0.53) < 0.002);
+});
+
+test('lo nuevo espera a la segunda detección y lo que se pierde se apaga', () => {
+  const m = createMotion();
+  m.add(row(0, 0.5));
+  assert.equal(m.at(10 * MS, 1000).length, 0);
+  m.add(row(40, 0.5));
+  assert.equal(m.at(50 * MS, 1040).length, 1);
+  m.at(60 * MS, 1140);
+  m.add({ ...row(80, 0), hands: [] });
+  const [fading] = m.at(90 * MS, 1180);
+  assert.ok(fading.gone && fading.alpha > 0.5 && fading.alpha < 1);
+  m.at(100 * MS, 1280);
+  assert.equal(m.at(110 * MS, 1380).length, 0);
+});
+
+test('el dibujo no cambia el resultado que se guarda, y un reloj nuevo empieza de cero', () => {
+  const m = createMotion();
+  const rows = [row(1000, 0.3), row(1040, 0.31)];
+  const copy = JSON.stringify(rows);
+  rows.forEach((r) => m.add(r));
+  m.at(1050 * MS, 1000);
+  assert.equal(JSON.stringify(rows), copy);
+  m.add(row(10, 0.7));
+  m.add(row(50, 0.7));
+  assert.equal(m.at(60 * MS, 2000).find((p) => !p.gone).pts[0][0], 0.7);
 });
 
 test('cajas del inspector y del rastreo', () => {

@@ -4,6 +4,8 @@ import { openWorker } from './worker-link.js';
 const LOAD_TIMEOUT = 90_000; // la primera vez que se abre en una PC, compilar para la tarjeta gráfica tarda varios segundos
 const IDLE_AFTER = 2000; // sin nadie en la imagen, a los dos segundos se mira menos veces
 const IDLE_EVERY = 120;
+const REST_AFTER = 1000; // un modelo que no encuentra nada le deja la tarjeta gráfica al que sí
+const REST_EVERY = 200;
 const FRAME_GAP = 40; // lo que puede tardar en llegar el cuadro siguiente
 const WINDOW = 3000;
 const NAMES = { hand: 'manos', pose: 'cuerpo', face: 'rostro' };
@@ -13,7 +15,7 @@ const NAMES = { hand: 'manos', pose: 'cuerpo', face: 'rostro' };
  * un solo hilo, y mucho más que en el procesador. `onTrack` recibe el resultado con el `t_ns` de su propio cuadro.
  */
 export function createDetector({ onTrack, onChange }) {
-  const models = new Map(); // nombre → { link, delegate, state: 'loading'|'ready'|'failed', error }
+  const models = new Map(); // nombre → { link, delegate, state: 'loading'|'ready'|'failed', error, ranAt, seenAt }
   let busy = false;
   let next = null; // { bitmap, tNs }: el cuadro más nuevo, esperando turno
   let startedAt = -Infinity;
@@ -23,10 +25,16 @@ export function createDetector({ onTrack, onChange }) {
   let always = false;
 
   const ready = () => [...models.values()].filter((m) => m.state === 'ready');
+  /** Los modelos que miran este cuadro. Al grabar son todos, siempre. */
+  function onDuty(now) {
+    const all = ready();
+    const seeing = (m) => now - m.seenAt < REST_AFTER;
+    return always || !all.some(seeing) ? all : all.filter((m) => seeing(m) || now - m.ranAt >= REST_EVERY);
+  }
   const average = () => (runs.length ? runs.reduce((sum, r) => sum + r.ms, 0) / runs.length : 0);
 
   async function load(name, delegate) {
-    const model = { name, link: openWorker('./detect-worker.js'), delegate, state: 'loading', error: '' };
+    const model = { name, link: openWorker('./detect-worker.js'), delegate, state: 'loading', error: '', ranAt: -Infinity, seenAt: -Infinity };
     models.set(name, model);
     onChange();
     try {
@@ -57,16 +65,18 @@ export function createDetector({ onTrack, onChange }) {
     busy = true;
     startedAt = performance.now();
     const mine = epoch;
-    const used = ready();
+    const used = onDuty(startedAt);
     const found = { t_ns: tNs, hands: [], pose: null, face: null, width: bitmap.width, height: bitmap.height };
     let answers = 0;
     try {
       const copies = await Promise.all(used.map((_, i) => (i === used.length - 1 ? bitmap : createImageBitmap(bitmap))));
       await Promise.all(used.map(async (model, i) => {
+        model.ranAt = startedAt;
         try {
           const answer = await model.link.ask({ type: 'frame', bitmap: copies[i], ms: Math.round(tNs / 1e6) }, [copies[i]]);
           found[model.name === 'hand' ? 'hands' : model.name] = answer.found;
           answers += 1;
+          if (model.name === 'hand' ? answer.found.length : answer.found) model.seenAt = performance.now();
         } catch (e) {
           failed(model, e);
         }

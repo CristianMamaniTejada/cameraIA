@@ -3,7 +3,8 @@ import { el } from '../util.js';
 import { createCompute } from './compute.js';
 import { createDetector } from './detector.js';
 import { createInspector } from './inspector.js';
-import { boxFrom, createGestureClassifier, createHistory } from './math.js';
+import { boxFrom, createGestureClassifier } from './math.js';
+import { createMotion } from './motion.js';
 import { drawArea, drawBlobs, drawEdges, drawSkeleton, drawTarget } from './overlay.js';
 import { createTrackLog } from './track-log.js';
 
@@ -20,7 +21,9 @@ function readings(names) {
 }
 
 export function createVision({ mount, snapshot = async () => null }) {
-  const history = createHistory();
+  const motion = createMotion();
+  const pieces = createMotion(); // las cajas del conteo se mueven igual: cada una es una parte de dos puntos
+  let counted = null;
   const classifier = createGestureClassifier();
   const log = createTrackLog();
   const saved = (key, usual) => (localStorage.getItem(`vision.${key}`) ?? (usual ? 'si' : 'no')) === 'si';
@@ -63,7 +66,7 @@ export function createVision({ mount, snapshot = async () => null }) {
         parts[key] = on;
         remember(key, on);
         detector.use(key, on);
-        history.clear();
+        motion.clear();
         latest = null;
         if (key === 'hand') calm();
         refresh();
@@ -113,7 +116,7 @@ export function createVision({ mount, snapshot = async () => null }) {
   // ---------- Cálculo ----------
 
   const detector = createDetector({ onTrack, onChange: () => show() });
-  const compute = createCompute({ onChange: refresh });
+  const compute = createCompute({ onChange: () => show() });
   area.input.value = Math.log10(compute.options.minArea);
   threshold.input.value = compute.options.threshold;
   area.update();
@@ -121,14 +124,14 @@ export function createVision({ mount, snapshot = async () => null }) {
 
   function onTrack(track) {
     latest = track;
-    history.add(track);
+    motion.add(track);
     log.add(track);
     if (parts.hand) {
       const g = classifier.update(track.hands, track.width / track.height);
       gesture = g.gesture ?? g;
       vision.onGesture(g);
     }
-    refresh();
+    show(); // se dibuja con el cuadro siguiente: pintar también ahora le quita tarjeta gráfica a la detección
   }
 
   async function push(bitmap, tNs) {
@@ -148,12 +151,17 @@ export function createVision({ mount, snapshot = async () => null }) {
 
   function draw(ctx, box, tNs) {
     ctx.save();
-    const { edges, boxes, target } = compute.view;
+    const { edges, boxes, boxesNs, target } = compute.view;
+    const now = performance.now();
     if (edges) drawEdges(ctx, edges, box);
-    const track = history.at(tNs);
-    if (track) drawSkeleton(ctx, track, box, angles);
-    if (boxes) drawBlobs(ctx, boxes, box);
-    if (target) drawTarget(ctx, target, box);
+    drawSkeleton(ctx, motion.at(tNs, now), box, angles);
+    if (boxes !== counted) {
+      counted = boxes;
+      if (!boxes) pieces.clear();
+      else pieces.add({ t_ns: boxesNs, hands: boxes.map((b) => ({ pts: [[b.x, b.y, 0], [b.x + b.w, b.y + b.h, 0]] })), pose: null, face: null });
+    }
+    if (boxes) drawBlobs(ctx, pieces.at(tNs, now), box);
+    if (target) drawTarget(ctx, target, box, tNs);
     if (drag) drawArea(ctx, boxFrom(drag.from, drag.to), box);
     if (tool === 'inspect' && inspector.area) drawArea(ctx, inspector.area, box);
     ctx.restore();
@@ -231,7 +239,7 @@ export function createVision({ mount, snapshot = async () => null }) {
   function reset() {
     detector.clear();
     compute.reset();
-    history.clear();
+    motion.clear();
     inspector.forget();
     calm();
     latest = null;

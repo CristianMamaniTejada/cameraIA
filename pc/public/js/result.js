@@ -89,7 +89,7 @@ export function parseTrack(raw) {
     .map((h) => ({ side: text(h.side, 20), score: num(h.score), pts: points(h.pts, 21, 2) }))
     .filter((h) => h.pts);
   const pose = Array.isArray(raw.pose) && raw.pose.length === 33
-    ? raw.pose.map((p) => (nums(p, 2) ? { x: p[0], y: p[1], vis: num(p[3]) } : null)) : null;
+    ? raw.pose.map((p) => (nums(p, 2) ? [p[0], p[1], 0, num(p[3]) ?? 1] : null)) : null;
   const facePts = object(raw.face) ? points(raw.face.pts, 468, 2) : null;
   return {
     t_ns: raw.t_ns,

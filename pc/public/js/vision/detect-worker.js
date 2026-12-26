@@ -1,9 +1,12 @@
 // Un modelo de MediaPipe en su propio hilo. Atiende un cuadro a la vez.
 import { FaceLandmarker, FilesetResolver, HandLandmarker, PoseLandmarker } from '/vendor/mediapipe/vision_bundle.mjs';
 
+/** Con el 0,5 de fábrica, el modelo ve un cuerpo donde solo hay manos sobre una mesa. */
+const SURE_BODY = 0.7;
+
 const MODELS = {
   hand: [HandLandmarker, 'hand_landmarker.task', { numHands: 2 }],
-  pose: [PoseLandmarker, 'pose_landmarker_lite.task', { numPoses: 1 }],
+  pose: [PoseLandmarker, 'pose_landmarker_lite.task', { numPoses: 1, minPoseDetectionConfidence: SURE_BODY, minPosePresenceConfidence: SURE_BODY }],
   face: [FaceLandmarker, 'face_landmarker.task', { numFaces: 1, outputFaceBlendshapes: true }],
 };
 

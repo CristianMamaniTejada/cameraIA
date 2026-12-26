@@ -2,6 +2,7 @@
 import { drawChart } from './chart.js';
 import { lastBefore, nearest, ORIGIN_LABEL, parsePathFile, parsePly, parseResult, parseTrackFile } from './result.js';
 import { drawTrack } from './skeleton.js';
+import { blend } from './vision/math.js';
 import {
   $, ApiError, COLORS, contain, copyOrder, el, fileUrl, fitCanvas, getJson, getText, isNum, metaFacts, MONO, seconds, send, toast,
 } from './util.js';
@@ -247,7 +248,11 @@ export function createAnalysis(library) {
     if (mode !== 'video' || !video.videoWidth || !$('an-image').hidden) return;
     const box = contain(w, h, video.videoWidth, video.videoHeight);
     if ($('layer-track').checked && track && startNs() !== null) {
-      const row = nearest(track, startNs() + t * 1e6, (r) => r.t_ns, TRACK_TOLERANCE);
+      const ns = startNs() + t * 1e6;
+      const i = lastBefore(track, ns, (r) => r.t_ns);
+      const [a, b] = [track[i], track[i + 1]];
+      const near = a && b && b.t_ns - a.t_ns <= TRACK_TOLERANCE;
+      const row = near ? blend(a, b, (ns - a.t_ns) / (b.t_ns - a.t_ns)) : nearest(track, ns, (r) => r.t_ns, TRACK_TOLERANCE);
       if (row) drawTrack(ctx, row, box);
     }
     if (!$('layer-result').checked || !result) return;

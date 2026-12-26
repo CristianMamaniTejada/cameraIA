@@ -65,6 +65,7 @@ El celular sube solo cada grabación al terminar si la PC está conectada, y con
 
 ## Módulo de visión de la PC (`pc/public/js/vision/index.js`)
 `live.js` recibe, decodifica y pinta el video; el módulo de visión detecta y dibuja encima.
+El esqueleto se suaviza solo al dibujarlo (`vision/motion.js`): gestos, medidas y `track.jsonl` usan la detección original.
 ```js
 const vision = createVision({ mount, snapshot });   // mount: elemento vacío para sus controles; snapshot(): promesa con el cuadro mostrado, entero y vertical, o null
 vision.wants(tNs)          // true si está libre y le sirve este cuadro

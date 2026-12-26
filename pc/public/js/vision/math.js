@@ -12,8 +12,7 @@ export function angle(a, b, c) {
 
 // ---------- Predicción para dibujar ----------
 
-const MAX_ROWS = 6;
-const STALE_NS = 500e6; // un resultado más viejo ya no dice dónde está nadie
+export const STALE_NS = 500e6; // un resultado más viejo ya no dice dónde está nadie
 const MAX_AHEAD_NS = 120e6;
 const MAX_SHIFT = 0.12;
 const MIN_SPEED = 0.12; // anchos de imagen por segundo
@@ -44,49 +43,54 @@ function ahead(last, previous, older, ns) {
   return [now[0] * gain, now[1] * gain];
 }
 
-/** Guarda los últimos resultados y dice qué esqueleto dibujar sobre un cuadro. Nunca cambia lo que se guarda. */
-export function createHistory() {
-  let rows = [];
-
-  const wrist = (h) => h.pts[0];
-  function sameHand(row, hand) {
-    let best = null;
-    let limit = SAME_HAND;
-    for (const h of row?.hands ?? []) {
-      const d = Math.hypot(wrist(h)[0] - wrist(hand)[0], wrist(h)[1] - wrist(hand)[1]);
-      if (d < limit) [limit, best] = [d, h];
-    }
-    return best;
+/** La mano de `hands` que está donde estaba `hand`, o null. */
+export function sameHand(hands, hand) {
+  let best = null;
+  let limit = SAME_HAND;
+  for (const h of hands ?? []) {
+    const d = Math.hypot(h.pts[0][0] - hand.pts[0][0], h.pts[0][1] - hand.pts[0][1]);
+    if (d < limit) [limit, best] = [d, h];
   }
+  return best;
+}
 
+/** Punto medio entre dos resultados, para ver una grabación con más cuadros que detecciones. `u` va de 0 (`a`) a 1 (`b`). */
+export function blend(a, b, u) {
+  const base = u < 0.5 ? a : b;
+  const mix = (from, to) => (from && to ? from.map((p, i) => p.map((v, k) => v + ((to[i][k] ?? v) - v) * u)) : null);
   return {
-    add(track) {
-      if (rows.length && track.t_ns <= rows.at(-1).t_ns) rows = [];
-      rows.push(track);
-      if (rows.length > MAX_ROWS) rows.shift();
-    },
-    clear() { rows = []; },
-    /** Esqueleto para el cuadro `tNs`: el suyo si ya se calculó y, si no, el último adelantado un poco. */
-    at(tNs) {
-      const last = rows.at(-1);
-      if (!last || Math.abs(tNs - last.t_ns) > STALE_NS) return null;
-      if (tNs <= last.t_ns) return rows.reduce((a, b) => (Math.abs(b.t_ns - tNs) < Math.abs(a.t_ns - tNs) ? b : a));
-      const [previous, older] = [rows.at(-2), rows.at(-3)];
-      const shape = (row, pts) => (row && pts ? { t: row.t_ns, pts } : null);
-      const moved = (pts, before, earlier) => {
-        const by = ahead(shape(last, pts), shape(previous, before), shape(older, earlier), tNs - last.t_ns);
-        return by ? pts.map((p) => [p[0] + by[0], p[1] + by[1], ...p.slice(2)]) : pts;
-      };
-      return {
-        ...last,
-        hands: last.hands.map((hand) => {
-          const before = sameHand(previous, hand);
-          return { ...hand, pts: moved(hand.pts, before?.pts, before && sameHand(older, before)?.pts) };
-        }),
-        pose: last.pose && moved(last.pose, previous?.pose, older?.pose),
-        face: last.face && { ...last.face, pts: moved(last.face.pts, previous?.face?.pts, older?.face?.pts) },
-      };
-    },
+    ...base,
+    hands: base.hands.map((h) => {
+      const other = sameHand((base === a ? b : a).hands, h);
+      return other ? { ...h, pts: base === a ? mix(h.pts, other.pts) : mix(other.pts, h.pts) } : h;
+    }),
+    pose: base.pose && (mix(a.pose, b.pose) ?? base.pose),
+    face: base.face && { ...base.face, pts: mix(a.face?.pts, b.face?.pts) ?? base.face.pts },
+  };
+}
+
+/**
+ * Esqueleto para el cuadro `tNs` según `rows`, de la más vieja a la más nueva: el suyo si ya se calculó y, si no, el
+ * último adelantado un poco. Null si ya no hay nada reciente.
+ */
+export function predict(rows, tNs) {
+  const last = rows.at(-1);
+  if (!last || Math.abs(tNs - last.t_ns) > STALE_NS) return null;
+  if (tNs <= last.t_ns) return rows.reduce((a, b) => (Math.abs(b.t_ns - tNs) < Math.abs(a.t_ns - tNs) ? b : a));
+  const [previous, older] = [rows.at(-2), rows.at(-3)];
+  const shape = (row, pts) => (row && pts ? { t: row.t_ns, pts } : null);
+  const moved = (pts, before, earlier) => {
+    const by = ahead(shape(last, pts), shape(previous, before), shape(older, earlier), tNs - last.t_ns);
+    return by ? pts.map((p) => [p[0] + by[0], p[1] + by[1], ...p.slice(2)]) : pts;
+  };
+  return {
+    ...last,
+    hands: last.hands.map((hand) => {
+      const before = sameHand(previous?.hands, hand);
+      return { ...hand, pts: moved(hand.pts, before?.pts, before && sameHand(older?.hands, before)?.pts) };
+    }),
+    pose: last.pose && moved(last.pose, previous?.pose, older?.pose),
+    face: last.face && { ...last.face, pts: moved(last.face.pts, previous?.face?.pts, older?.face?.pts) },
   };
 }
 

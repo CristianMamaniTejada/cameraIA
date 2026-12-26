@@ -2,7 +2,7 @@
 import { trailSpeed } from './math.js';
 import { openWorker } from './worker-link.js';
 
-const EVERY = { track: 0, count: 200, edges: 66 }; // ms entre cálculos
+const EVERY = { track: 0, count: 66, edges: 33 }; // ms entre cálculos
 const TRAIL_NS = 4e9;
 const GIVE_UP_NS = 3e9;
 const MIN_BOX = 0.03;
@@ -19,6 +19,7 @@ export function createCompute({ onChange }) {
   let size = null; // tamaño del último cuadro, null si todavía no hay
   let wanted = null; // caja elegida, para el próximo turno libre
   let boxes = null;
+  let boxesNs = 0; // cuadro del que salieron
   let edges = null;
   let target = null; // { box, confidence, trail, seenNs, speed, lost }
   let note = '';
@@ -45,7 +46,7 @@ export function createCompute({ onChange }) {
   }
 
   function took(result, tNs) {
-    if (result.boxes) boxes = result.boxes;
+    if (result.boxes) [boxes, boxesNs] = [result.boxes, tNs];
     if (result.edges) {
       edges?.close();
       edges = result.edges;
@@ -138,6 +139,6 @@ export function createCompute({ onChange }) {
       size = { width: bitmap.width, height: bitmap.height };
       run({ type: 'run', tool, options: { ...options, following: target !== null }, bitmap }, [bitmap], tNs);
     },
-    get view() { return { tool, state, error, note, boxes, edges, target, size }; },
+    get view() { return { tool, state, error, note, boxes, boxesNs, edges, target, size }; },
   };
 }
