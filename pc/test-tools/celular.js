@@ -189,14 +189,15 @@ function sendFrame(data, key) {
   count.sent++;
 }
 
-function capture() {
+/** `tNs`: la hora en que el sensor habría tomado el cuadro, siempre pareja aunque aquí se atienda tarde. */
+function capture(tNs) {
   const frame = camera.stdout.read(FRAME);
   if (!frame || state.mode === 'scan' || socket?.readyState !== WebSocket.OPEN) return;
   if (acked && unacked + times.length >= WINDOW) {
     count.skipped++;
     return;
   }
-  times.push(nowNs());
+  times.push(tNs);
   encoder.stdin.write(frame);
 }
 
@@ -309,13 +310,14 @@ function quit(code = 0) {
 
 connect();
 const started = performance.now();
+const startedNs = nowNs();
 let ticks = 0;
 // Reloj propio: setInterval se atrasa y no daría la cadencia pedida.
 setInterval(() => {
   const due = Math.floor((performance.now() - started) * FPS / 1000);
   if (due <= ticks) return;
   ticks = due;
-  capture();
+  capture(startedNs + BigInt(Math.round(due * 1e9 / FPS)));
 }, 2);
 setInterval(() => {
   console.log(`${(count.sent / 5).toFixed(1)} FPS, ${count.skipped} saltados, ${count.keys} claves, ${unacked} sin confirmar`);

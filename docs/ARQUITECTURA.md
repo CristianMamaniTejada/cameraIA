@@ -64,7 +64,7 @@ API del panel: `POST /api/command {action,value?}`, `PUT /api/captures/<id>/trac
 El celular sube solo cada grabación al terminar si la PC está conectada, y conserva su copia.
 
 ## Módulo de visión de la PC (`pc/public/js/vision/index.js`)
-`live.js` recibe, decodifica y pinta el video; el módulo de visión detecta y dibuja encima.
+`live.js` recibe, decodifica y pinta el video; el módulo de visión detecta y dibuja encima. `pacer.js` retiene cada cuadro unos milisegundos para mostrarlos con la misma separación con que se capturaron; la visión los recibe antes, apenas se decodifican.
 El esqueleto se suaviza solo al dibujarlo (`vision/motion.js`): gestos, medidas y `track.jsonl` usan la detección original.
 ```js
 const vision = createVision({ mount, snapshot });   // mount: elemento vacío para sus controles; snapshot(): promesa con el cuadro mostrado, entero y vertical, o null

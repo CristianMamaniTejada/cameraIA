@@ -1,7 +1,8 @@
-// Vista en vivo: pinta el último cuadro del celular, lo reparte a la visión, manda las órdenes y mide el retraso real.
+// Vista en vivo: pinta los cuadros del celular a ritmo parejo, los reparte a la visión, manda las órdenes y mide el retraso real.
 import { drawChart } from './chart.js';
 import { createDecoder, readFrame } from './decoder.js';
 import { createGestures } from './gestures.js';
+import { createPacer } from './pacer.js';
 import { $, contain, el, fitCanvas, getJson, isNum, send, sendRaw, toast } from './util.js';
 
 const LUMA_WINDOW = 15_000;
@@ -49,11 +50,13 @@ export function createLive({ sendKeyframe }) {
   let lumaBusy = false;
   let visible = false;
   let painting = false;
+  let stale = false; // hay algo nuevo que pintar aunque el cuadro sea el mismo
   let vision = null;
   let recordingId = null;
   const tracks = new Map(); // esqueletos de grabaciones que el celular todavía no terminó de subir
 
   const decoder = createDecoder({ onImage, needKey: sendKeyframe, onFail: (text) => toast(text, 'error') });
+  const pacer = createPacer({ drop: (frame) => frame.image.close() });
 
   // ---------- Visión ----------
 
@@ -122,23 +125,45 @@ export function createLive({ sendKeyframe }) {
       image.close();
       return;
     }
-    shown?.image.close();
-    shown = { ...head, image, painted: false };
-    if ($('live-empty').hidden === false) $('live-empty').hidden = true;
-    const [w, h] = upright(shown);
-    $('live-stage').dataset.shape = w > h ? 'wide' : 'tall';
-    if (visible) schedule();
-    feedVision(shown);
-    measureLuma(shown);
+    const frame = { ...head, image, painted: false };
+    // La visión lo recibe ya, sin esperar su turno en pantalla: así el esqueleto llega antes.
+    feedVision(frame);
+    measureLuma(frame);
+    if (visible && !document.hidden) {
+      pacer.push(frame, performance.now());
+      nextRefresh();
+    } else {
+      pacer.clear();
+      put(frame);
+    }
   }
 
-  /** Se dibuja en el siguiente refresco de la pantalla; si llegan dos cuadros antes, solo se pinta el más nuevo. */
+  /** Deja `frame` como el cuadro mostrado. */
+  function put(frame) {
+    shown?.image.close();
+    shown = frame;
+    if ($('live-empty').hidden === false) $('live-empty').hidden = true;
+    const [w, h] = upright(shown);
+    const shape = w > h ? 'wide' : 'tall';
+    if ($('live-stage').dataset.shape !== shape) $('live-stage').dataset.shape = shape;
+  }
+
+  /** Vuelve a pintar en el siguiente refresco, haya o no un cuadro nuevo. */
   function schedule() {
+    stale = true;
+    nextRefresh();
+  }
+
+  function nextRefresh() {
     if (painting) return;
     painting = true;
-    requestAnimationFrame(() => {
+    requestAnimationFrame((now) => {
       painting = false;
-      paint();
+      const frame = pacer.take(now);
+      if (frame) put(frame);
+      if (frame || stale) paint();
+      stale = false;
+      if (pacer.waiting) nextRefresh();
     });
   }
 
@@ -361,6 +386,7 @@ export function createLive({ sendKeyframe }) {
 
   function reset() {
     setRecording(null);
+    pacer.clear();
     shown?.image.close();
     shown = null;
     clock = null;

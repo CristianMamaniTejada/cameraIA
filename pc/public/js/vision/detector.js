@@ -8,11 +8,12 @@ const REST_AFTER = 1000; // un modelo que no encuentra nada le deja la tarjeta g
 const REST_EVERY = 200;
 const FRAME_GAP = 40; // lo que puede tardar en llegar el cuadro siguiente
 const WINDOW = 3000;
+const FIRST = { hand: 'GPU', pose: 'CPU', face: 'GPU' }; // dónde se intenta primero
 const NAMES = { hand: 'manos', pose: 'cuerpo', face: 'rostro' };
 
 /**
- * Un worker por modelo: medido en un Ryzen 5 4500U, manos y cuerpo a la vez en la tarjeta gráfica rinden más que en
- * un solo hilo, y mucho más que en el procesador. `onTrack` recibe el resultado con el `t_ns` de su propio cuadro.
+ * Un worker por modelo. Medido en un Ryzen 5 4500U: las manos rinden el doble en la tarjeta gráfica que en el procesador,
+ * y con el cuerpo en el procesador no se la disputan. `onTrack` recibe el resultado con el `t_ns` de su propio cuadro.
  */
 export function createDetector({ onTrack, onChange }) {
   const models = new Map(); // nombre → { link, delegate, state: 'loading'|'ready'|'failed', error, ranAt, seenAt }
@@ -112,7 +113,7 @@ export function createDetector({ onTrack, onChange }) {
     /** Activa o quita un modelo. Al activarlo se carga y se calienta, para que la primera detección sea inmediata. */
     use(name, on) {
       const model = models.get(name);
-      if (on && !model) load(name, 'GPU');
+      if (on && !model) load(name, FIRST[name]);
       if (!on && model) {
         models.delete(name);
         model.link.close();
