@@ -133,6 +133,13 @@ export function drawBlobs(ctx, parts, box) {
   }
 }
 
+/** Objeto reconocido: una parte cuyos dos puntos son las esquinas de su caja, con su nombre encima. */
+export function drawObject(ctx, { pts: [a, b], alpha }, name, color, box) {
+  const r = inside(box, { x: a[0], y: a[1], w: b[0] - a[0], h: b[1] - a[1] });
+  corners(ctx, r, color, 16, 2, alpha);
+  tag(ctx, name, r.x, Math.max(r.y - 12, box.y + 10), color, alpha);
+}
+
 /** Curva suave por la trayectoria, que se afina y se apaga hacia lo más viejo. */
 function drawTrail(ctx, trail, box) {
   const p = trail.map(({ x, y }) => [box.x + x * box.w, box.y + y * box.h]);

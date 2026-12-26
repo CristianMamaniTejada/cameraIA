@@ -20,7 +20,7 @@ Mundo: metros, eje Y hacia arriba, mano derecha (convención de ARCore). Cuatern
 
 ## Reparto entre celular y PC
 El celular es solo la cámara: captura, comprime, graba, mide sus sensores y envía. No ejecuta modelos ni dibuja análisis.
-La PC hace todo lo demás: esqueleto, gestos, rastreo, conteo, bordes, medidas, color, movimiento, repeticiones, inspector con lectura de texto, 3D, métricas y Claude.
+La PC hace todo lo demás: esqueleto, gestos, rastreo, conteo, bordes, medidas, color, movimiento, repeticiones, objetos, inspector con lectura de texto, 3D, métricas y Claude.
 Excepción: el escaneo 3D usa ARCore, que solo existe en el celular. Se ordena desde la PC y el celular solo muestra su vista.
 
 ## Enlace celular a PC

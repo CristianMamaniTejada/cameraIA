@@ -1,5 +1,5 @@
 // Un modelo de MediaPipe en su propio hilo. Atiende un cuadro a la vez.
-import { FaceLandmarker, FilesetResolver, HandLandmarker, PoseLandmarker } from '/vendor/mediapipe/vision_bundle.mjs';
+import { FaceLandmarker, FilesetResolver, HandLandmarker, ObjectDetector, PoseLandmarker } from '/vendor/mediapipe/vision_bundle.mjs';
 
 /** Con el 0,5 de fábrica, el modelo ve un cuerpo donde solo hay manos sobre una mesa. */
 const SURE_BODY = 0.7;
@@ -8,6 +8,7 @@ const MODELS = {
   hand: [HandLandmarker, 'hand_landmarker.task', { numHands: 2 }],
   pose: [PoseLandmarker, 'pose_landmarker_lite.task', { numPoses: 1, minPoseDetectionConfidence: SURE_BODY, minPosePresenceConfidence: SURE_BODY }],
   face: [FaceLandmarker, 'face_landmarker.task', { numFaces: 1, outputFaceBlendshapes: true }],
+  object: [ObjectDetector, 'efficientdet_lite0.tflite', { scoreThreshold: 0.25, maxResults: 25 }],
 };
 
 const round = (v) => Math.round(v * 1e5) / 1e5; // cinco decimales: menos de una centésima de píxel
@@ -26,6 +27,9 @@ const READ = {
     const blink = (name) => round(shapes.find((s) => s.categoryName === name)?.score ?? 0);
     return { pts: points.map(xyz), blink_l: blink('eyeBlinkLeft'), blink_r: blink('eyeBlinkRight') };
   },
+  object: (r, { width, height }) => r.detections.filter((d) => d.boundingBox && d.categories[0]).map(({ boundingBox: b, categories: [c] }) => ({
+    label: c.categoryName, score: round(c.score), x: round(b.originX / width), y: round(b.originY / height), w: round(b.width / width), h: round(b.height / height),
+  })),
 };
 
 let model = '';
@@ -38,7 +42,7 @@ function detect(image, ms) {
   if (ms + shift < last - 1000) shift = last + 33 - ms;
   last = Math.max(last + 1, ms + shift);
   const result = task.detectForVideo(image, last);
-  const data = READ[model](result);
+  const data = READ[model](result, image);
   result.close?.(); // solo el del cuerpo guarda memoria propia
   return data;
 }

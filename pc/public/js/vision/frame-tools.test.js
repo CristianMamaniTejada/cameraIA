@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { objectName, tally } from './labels.js';
 import {
   averageColor, colorName, createAlarm, createMovement, createRepCounter, EXERCISES, formatCm, lineLength, toHex, toHsl,
 } from './frame-tools.js';
@@ -116,4 +117,11 @@ test('medir: el largo tiene en cuenta la proporción de la imagen', () => {
   assert.equal(lineLength(across, 2) / lineLength(down, 2), 2);
   assert.equal(formatCm(8.56), '8,6 cm');
   assert.equal(formatCm(182), '1,82 m');
+});
+
+test('objetos: nombres en español y cuántos hay de cada uno', () => {
+  assert.equal(objectName('cell phone'), 'celular');
+  assert.equal(objectName('algo nuevo'), 'algo nuevo');
+  assert.deepEqual(tally(['book', 'chair', 'chair', 'bed'].map((label) => ({ label }))), [['silla', 2], ['cama', 1], ['libro', 1]]);
+  assert.deepEqual(tally([]), []);
 });

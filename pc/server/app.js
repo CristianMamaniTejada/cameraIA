@@ -24,7 +24,7 @@ const VENDOR = new Map([
     (ext) => [`mediapipe/wasm/${name}.${ext}`, ['mediapipeDir', 'wasm', `${name}.${ext}`]],
   )),
 ]);
-const MODELS = new Set(['hand_landmarker.task', 'pose_landmarker_lite.task', 'face_landmarker.task']);
+const MODELS = new Set(['hand_landmarker.task', 'pose_landmarker_lite.task', 'face_landmarker.task', 'efficientdet_lite0.tflite']);
 
 /** Lectura de texto con el OCR de Windows. Si el módulo falla al cargar, el resto del servidor sigue funcionando. */
 async function readImageText(png) {

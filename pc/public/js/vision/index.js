@@ -6,12 +6,14 @@ import { createMeasure, createReps, createSpot, createWatch, readings } from './
 import { createInspector } from './inspector.js';
 import { boxFrom, createGestureClassifier } from './math.js';
 import { createMotion } from './motion.js';
+import { createObjects } from './objects.js';
 import { drawArea, drawBlobs, drawLayer, drawSkeleton, drawTarget } from './overlay.js';
 import { createTrackLog } from './track-log.js';
 
 const TOOLS = {
   inspect: 'Inspector', track: 'Rastrear', count: 'Contar piezas', edges: 'Bordes',
   measure: 'Medir', color: 'Color', motion: 'Movimiento', reps: 'Repeticiones',
+  objects: 'Objetos',
 };
 const FROM_PIXELS = ['track', 'count', 'edges', 'color', 'motion']; // las que calcula `compute`
 const GESTURES = { none: 'ninguno', pinch: 'pellizco', open_hand: 'mano abierta', fist: 'puño' };
@@ -35,7 +37,7 @@ export function createVision({ mount, snapshot = async () => null }) {
   const vision = {
     onRepaint: () => {},
     onGesture: () => {},
-    wants: (tNs) => detector.wants(tNs) || compute.wants(),
+    wants: (tNs) => detector.wants(tNs) || compute.wants() || objects.wants(),
     push,
     draw,
     pointer,
@@ -104,6 +106,9 @@ export function createVision({ mount, snapshot = async () => null }) {
   } });
   const watch = createWatch({ setting: setting('Cambio mínimo', change) });
   const reps = createReps();
+  const objects = createObjects({ onChange: () => show() });
+  const sure = slider('sure', { min: 0.25, max: 0.9, step: 0.05, value: 0.45 }, (v) => `${Math.round(v * 100)} %`, (v) => { objects.minScore = v; });
+  objects.node.firstChild.after(setting('Seguridad mínima', sure));
   const extra = { measure, color: spot, reps }; // las que dibujan por su cuenta
   const tracked = readings(['Estado', 'Velocidad', 'Confianza']);
   const release = el('button', { class: 'button quiet', type: 'button', text: 'Soltar', onclick: () => compute.release() });
@@ -120,6 +125,7 @@ export function createVision({ mount, snapshot = async () => null }) {
     color: spot.node,
     motion: watch.node,
     reps: reps.node,
+    objects: objects.node,
   };
   const problem = el('p', { class: 'note', role: 'status', hidden: true });
   const tools = el('section', { class: 'panel', 'aria-labelledby': 'vision-tools' },
@@ -136,6 +142,7 @@ export function createVision({ mount, snapshot = async () => null }) {
   area.update();
   threshold.update();
   change.update();
+  sure.update();
 
   function onTrack(track) {
     latest = track;
@@ -151,15 +158,15 @@ export function createVision({ mount, snapshot = async () => null }) {
   }
 
   async function push(bitmap, tNs) {
-    const forModels = detector.wants(tNs);
-    const forTools = compute.wants();
-    if (forModels && forTools) {
+    const takers = [compute, objects].filter((t) => t.wants());
+    if (detector.wants(tNs)) takers.push(detector);
+    const last = takers.pop(); // se queda con el original; los demás, con una copia
+    for (const taker of takers) {
       try {
-        compute.push(await createImageBitmap(bitmap), tNs);
+        taker.push(await createImageBitmap(bitmap), tNs);
       } catch { /* sin memoria para otra copia: la herramienta espera al cuadro siguiente */ }
-      detector.push(bitmap, tNs);
-    } else if (forModels) detector.push(bitmap, tNs);
-    else if (forTools) compute.push(bitmap, tNs);
+    }
+    if (last) last.push(bitmap, tNs);
     else bitmap.close();
   }
 
@@ -179,6 +186,7 @@ export function createVision({ mount, snapshot = async () => null }) {
     if (boxes) drawBlobs(ctx, pieces.at(tNs, now), box);
     if (target) drawTarget(ctx, target, box, tNs);
     extra[tool]?.draw(ctx, box);
+    if (tool === 'objects') objects.draw(ctx, box, tNs, now);
     if (drag) drawArea(ctx, boxFrom(drag.from, drag.to), box);
     if (tool === 'inspect' && inspector.area) drawArea(ctx, inspector.area, box);
     ctx.restore();
@@ -213,6 +221,7 @@ export function createVision({ mount, snapshot = async () => null }) {
     drag = null;
     inspector.clear();
     compute.select(FROM_PIXELS.includes(value) ? value : null);
+    objects.select(value === 'objects');
     if (value === 'reps' && !parts.pose) skeleton.querySelectorAll('input')[1].click(); // cuenta con el cuerpo: hay que detectarlo
     show();
     vision.onRepaint();
@@ -235,7 +244,8 @@ export function createVision({ mount, snapshot = async () => null }) {
     const view = compute.view;
     Object.keys(TOOLS).forEach((key, i) => buttons[i].setAttribute('aria-pressed', String(key === tool)));
     for (const [key, body] of Object.entries(bodies)) body.hidden = key !== tool || (FROM_PIXELS.includes(key) && view.state === 'failed');
-    const text = !view.tool ? '' : view.state === 'loading' ? 'Preparando la herramienta…' : view.state === 'failed' ? view.error : view.note;
+    const active = tool === 'objects' ? objects : view.tool && view;
+    const text = !active ? '' : active.state === 'loading' ? 'Preparando la herramienta…' : active.state === 'failed' ? active.error : active.note ?? '';
     if (problem.textContent !== text) problem.textContent = text;
     problem.hidden = text === '';
     const { target } = view;
@@ -267,6 +277,7 @@ export function createVision({ mount, snapshot = async () => null }) {
     inspector.forget();
     measure.clear(); // otro celular u otra toma: la escala ya no vale
     reps.clear();
+    objects.clear();
     calm();
     latest = null;
     drag = null;
